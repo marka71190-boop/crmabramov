@@ -24,6 +24,7 @@ const I = {
   staff: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="5" width="18" height="15" rx="2"/><circle cx="9" cy="11" r="2.3"/><path d="M5.5 17c.5-1.7 1.8-2.7 3.5-2.7s3 1 3.5 2.7M15 10h3.5M15 13.5h3.5"/></svg>',
   table: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M3 9h18M3 14.5h18M9 4v16M15 4v16"/></svg>',
   log: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M6 3h9l4 4v14H6z"/><path d="M9 11h7M9 15h7M9 7h3"/></svg>',
+  sms: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 5h16a1 1 0 011 1v10a1 1 0 01-1 1h-9l-5 4v-4H4a1 1 0 01-1-1V6a1 1 0 011-1z"/><path d="M8 10h8M8 13h5"/></svg>',
   search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>',
 };
 
@@ -75,7 +76,7 @@ function renderLogin(setup) {
 function renderShell() {
   const owner = ME.role === 'owner';
   const items = [['home', 'Сегодня', I.home], ['clients', 'Клиенты', I.users], ['table', 'Таблица', I.table], ['qr', 'QR-коды', I.qr]];
-  if (owner) items.push(['settings', 'Тарифы и настройки', I.gear], ['staff', 'Сотрудники', I.staff], ['log', 'Журнал', I.log]);
+  if (owner) items.push(['sms', 'SMS-рассылки', I.sms], ['settings', 'Тарифы и настройки', I.gear], ['staff', 'Сотрудники', I.staff], ['log', 'Журнал', I.log]);
   root.innerHTML = `<div class="app">
     <aside class="side noprint">
       <div class="brand"><div class="mark">АБРАМОВ</div><div class="sub">Бильярдный клуб</div></div>
@@ -91,7 +92,7 @@ function renderShell() {
 function go(v) {
   VIEW = v;
   $$('.nav').forEach(n => n.classList.toggle('active', n.dataset.v === v));
-  ({ home: viewHome, clients: viewClients, table: viewTable, qr: viewQR, settings: viewSettings, staff: viewStaff, log: viewLog }[v] || viewHome)();
+  ({ home: viewHome, clients: viewClients, table: viewTable, qr: viewQR, settings: viewSettings, staff: viewStaff, log: viewLog, sms: viewSms }[v] || viewHome)();
 }
 const main = () => $('#main');
 
@@ -301,6 +302,7 @@ async function openClient(id) {
           ? `<b style="color:var(--green)">Подключён</b><div class="small muted">${c.lk_last_login ? 'последний вход: ' + fmtDate(c.lk_last_login) + ' ' + c.lk_last_login.slice(11, 16) : 'гость ещё не входил'}</div>`
           : `<b>Не подключён</b><div class="small muted">Выдайте код — гость откроет <b>/lk</b>, введёт телефон и код и придумает пароль</div>`}
           <div id="lkcode"></div></div>
+        ${SETTINGS.sms_enabled ? '<button class="btn sm" id="lksms">Отправить код по SMS</button>' : ''}
         <button class="btn sm" id="lkgen">${c.has_cabinet ? 'Код для сброса пароля' : 'Выдать код входа'}</button>
         ${c.has_cabinet ? '<button class="btn sm danger" id="lkoff">Закрыть доступ</button>' : ''}
       </div>
@@ -330,6 +332,11 @@ async function openClient(id) {
         <div class="small muted">Действует до ${fmtDate(r.expires)} ${r.expires.slice(11, 16)}. Адрес кабинета: <b>${esc(r.url)}</b><br>Продиктуйте код гостю — после входа он придумает свой пароль.</div>`;
     } catch (e) { toast(e.message, true); }
   };
+  $('#lksms') && ($('#lksms').onclick = async () => {
+    if (!confirm(`Отправить код входа в личный кабинет на ${fmtPhone(c.phone)}?`)) return;
+    try { await api(`/api/clients/${id}/cabinet-code`, { method: 'POST', body: { send_sms: true } }); $('#lkcode').innerHTML = '<div class="small" style="color:var(--green);margin-top:6px">SMS с кодом отправлено. Код действует 24 часа.</div>'; }
+    catch (e) { toast(e.message, true); }
+  });
   $('#lkoff') && ($('#lkoff').onclick = async () => {
     if (!confirm('Закрыть гостю доступ в личный кабинет? Пароль будет сброшен, войти можно будет только с новым кодом.')) return;
     try { await api(`/api/clients/${id}/cabinet`, { method: 'DELETE' }); toast('Доступ закрыт'); openClient(id); } catch (e) { toast(e.message, true); }
@@ -440,6 +447,63 @@ async function viewSettings() {
 }
 const tierRow = t => `<div class="tier-row"><input class="tn" value="${esc(t.name)}" placeholder="Серебряная"><input class="tv" type="number" min="1" value="${esc(t.visits)}"><input class="tp" type="number" min="0" max="100" value="${esc(t.percent)}"><button class="btn sm danger tx" title="Удалить">×</button></div>`;
 const wireTiers = () => $$('#tiers .tx').forEach(b => b.onclick = () => b.parentElement.remove());
+
+// ---------- SMS-рассылки ----------
+const smsParts = t => { const u = /[^\x00-\x7F]/.test(t), one = u ? 70 : 160, many = u ? 67 : 153; return !t.length ? 0 : t.length <= one ? 1 : Math.ceil(t.length / many); };
+let SMS_TIMER = null;
+async function viewSms() {
+  clearTimeout(SMS_TIMER);
+  const d = await api('/api/sms');
+  if (VIEW !== 'sms') return;
+  const kinds = { code: 'код ЛК', campaign: 'рассылка', test: 'тест' };
+  const st = { sending: '<span style="color:var(--gold)">отправляется…</span>', done: '<span style="color:var(--green)">готово</span>', interrupted: '<span style="color:var(--red)">прервана</span>', error: '<span style="color:var(--red)">ошибка</span>' };
+  main().innerHTML = `
+    <div class="top"><h1>SMS-рассылки</h1>
+      ${d.enabled ? `<span class="badge b-reg">SMS Aero · подпись «${esc(d.sign)}»</span><span class="muted">Баланс: ${d.balance != null ? '<b style="color:var(--gold)">' + d.balance.toFixed(2) + ' ₽</b>' : '<span style="color:var(--red)">' + esc(d.balance_error) + '</span>'}</span>` : ''}</div>
+    ${!d.enabled ? `<div class="warn"><div><b>SMS Aero не подключён.</b> В Timeweb → приложение → Переменные окружения добавьте <code>SMSAERO_EMAIL</code> (логин SMS Aero), <code>SMSAERO_API_KEY</code> (Настройки → API и SMPP → API-ключ) и <code>SMSAERO_SIGN</code> (подпись из раздела «Имена»), затем перезапустите приложение. Подробнее — в README.</div></div>` : ''}
+    <div class="grid2">
+      <div>
+        <form class="card" id="cf2"><h3>Новая рассылка</h3>
+          <p class="small muted">Получат только гости, которые дали <b>согласие на рассылку</b> (галочка при регистрации или в личном кабинете). Подставляются: <code>{имя}</code>, <code>{карта}</code>, <code>{скидка}</code>.</p>
+          <div class="field"><label class="f">Кому</label><select name="segment">${d.segments.map(g => `<option value="${esc(g.key)}" data-n="${g.count}">${esc(g.name)} — ${g.count}</option>`).join('')}</select></div>
+          <div class="field"><label class="f">Текст</label><textarea name="text" rows="5" maxlength="1000" placeholder="{имя}, в эти выходные турнир по русскому бильярду! Ваша скидка по карте {карта} — {скидка}. Ждём вас в «Абрамове»"></textarea>
+            <div class="small muted" id="cnt" style="margin-top:4px"></div></div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn gold" ${d.enabled ? '' : 'disabled'}>Отправить рассылку</button>
+            <input name="tphone" placeholder="+7… для теста" style="width:170px"><button type="button" class="btn" id="tst" ${d.enabled ? '' : 'disabled'}>Тест себе</button></div>
+          <p class="small muted" style="margin-bottom:0">Рекламные SMS не отправляйте ночью (с 21:00 до 9:00) и указывайте, как отказаться — например «Отказ от рассылки: в личном кабинете».</p>
+        </form>
+      </div>
+      <div class="card"><h3>История рассылок</h3>
+        ${d.campaigns.length ? d.campaigns.map(c => `<div class="list-item" style="display:block"><div style="display:flex;gap:10px"><b>${esc(c.segment)}</b><span class="small muted" style="margin-left:auto">${fmtDate(c.created_at)} ${c.created_at.slice(11, 16)} · ${esc(c.author)}</span></div>
+          <div class="small" style="margin:4px 0;white-space:pre-wrap">${esc(c.text)}</div>
+          <div class="small muted">${st[c.status] || esc(c.status)} · отправлено ${c.sent} из ${c.total}${c.failed ? ` · <span style="color:var(--red)">ошибок ${c.failed}</span>` : ''} · ${Number(c.cost).toFixed(2)} ₽</div></div>`).join('') : '<p class="muted small">Рассылок ещё не было.</p>'}
+      </div>
+    </div>
+    <div class="section-t">Последние SMS</div>
+    <div class="tablewrap"><table><thead><tr><th>Когда</th><th>Тип</th><th>Телефон</th><th>Статус</th><th>Цена</th></tr></thead><tbody>
+      ${d.log.length ? d.log.map(l => `<tr style="cursor:default"><td class="small muted">${fmtDate(l.at)} ${l.at.slice(11, 16)}</td><td>${kinds[l.kind] || esc(l.kind)}</td><td class="phone">${fmtPhone(l.phone)}</td>
+        <td class="small">${l.ok ? '<span style="color:var(--green)">принято</span> ' + esc(l.status || '') : '<span style="color:var(--red)">' + esc(l.error || 'ошибка') + '</span>'}</td><td class="small">${Number(l.cost).toFixed(2)} ₽</td></tr>`).join('') : '<tr><td colspan="5" class="empty">Пока пусто</td></tr>'}
+    </tbody></table></div>`;
+  const f = $('#cf2'), upd = () => { const t = f.text.value, p = smsParts(t), n = +f.segment.selectedOptions[0]?.dataset.n || 0;
+    $('#cnt').textContent = t ? `${t.length} симв. · ${p} SMS на человека · всего ≈ ${p * n} SMS (имя и номер карты меняют длину)` : ''; };
+  f.text.oninput = upd; f.segment.onchange = upd;
+  phoneMask(f.tphone);
+  $('#tst').onclick = async () => {
+    const c = { first_name: 'Иван', card: '0001', discount_percent: 10 };
+    const text = f.text.value.replace(/\{имя\}/gi, c.first_name).replace(/\{карта\}/gi, c.card).replace(/\{скидка\}/gi, c.discount_percent + '%');
+    try { await api('/api/sms/test', { method: 'POST', body: { phone: f.tphone.value, text } }); toast('Тестовое SMS отправлено'); viewSms(); } catch (e) { toast(e.message, true); }
+  };
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const opt = f.segment.selectedOptions[0], h = new Date().getHours();
+    if (!f.text.value.trim()) return toast('Введите текст', true);
+    if ((h >= 21 || h < 9) && !confirm('Сейчас нерабочее время для рекламных SMS (21:00–9:00). Всё равно отправить?')) return;
+    if (!confirm(`Отправить рассылку: «${opt.textContent}»?\nСписание с баланса SMS Aero произойдёт сразу.`)) return;
+    try { const r = await api('/api/sms/campaign', { method: 'POST', body: { segment: f.segment.value, text: f.text.value } }); toast(`Рассылка запущена: ${r.total} получателей`); viewSms(); }
+    catch (er) { toast(er.message, true); }
+  };
+  if (d.campaigns.some(c => c.status === 'sending')) SMS_TIMER = setTimeout(() => VIEW === 'sms' && viewSms(), 3000);
+}
 
 // ---------- Сотрудники ----------
 async function viewStaff() {

@@ -4,7 +4,7 @@ RUN apk add --no-cache tzdata
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci --omit=dev
-COPY server.js db.js ./
+COPY server.js db.js sms.js ./
 COPY public ./public
 VOLUME ["/app/data"]
 EXPOSE 3000

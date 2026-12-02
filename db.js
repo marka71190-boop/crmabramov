@@ -160,6 +160,33 @@ CREATE INDEX IF NOT EXISTS idx_notes_client ON notes(client_id);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS campaigns (
+  id ${ID},
+  created_at TEXT NOT NULL DEFAULT ${NOW},
+  author TEXT,
+  segment TEXT NOT NULL,
+  text TEXT NOT NULL,
+  total INTEGER NOT NULL DEFAULT 0,
+  sent INTEGER NOT NULL DEFAULT 0,
+  failed INTEGER NOT NULL DEFAULT 0,
+  cost REAL NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'sending'
+);
+CREATE TABLE IF NOT EXISTS sms_log (
+  id ${ID},
+  at TEXT NOT NULL DEFAULT ${NOW},
+  kind TEXT NOT NULL,
+  client_id INTEGER,
+  campaign_id INTEGER,
+  phone TEXT NOT NULL,
+  text TEXT NOT NULL,
+  ok INTEGER NOT NULL DEFAULT 0,
+  sms_id TEXT,
+  status TEXT,
+  cost REAL NOT NULL DEFAULT 0,
+  error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_sms_phone ON sms_log(phone, at);
 CREATE TABLE IF NOT EXISTS audit (
   id ${ID},
   at TEXT NOT NULL DEFAULT ${NOW},
@@ -187,7 +214,7 @@ async function migrate(db) {
   await db.run("DELETE FROM settings WHERE key='card_counter'");
 }
 
-const TABLES = ['users', 'clients', 'visits', 'notes', 'settings', 'meta', 'counters', 'audit'];
+const TABLES = ['users', 'clients', 'visits', 'notes', 'settings', 'meta', 'counters', 'audit', 'campaigns', 'sms_log'];
 
 // Перенос данных из SQLite-файла в пустую PostgreSQL (один раз)
 async function importFromSqlite(db, file) {
@@ -208,7 +235,7 @@ async function importFromSqlite(db, file) {
       }
       total += rows.length;
     }
-    for (const t of ['users', 'clients', 'visits', 'notes', 'audit'])
+    for (const t of ['users', 'clients', 'visits', 'notes', 'audit', 'campaigns', 'sms_log'])
       await q.run(`SELECT setval(pg_get_serial_sequence('${t}','id'), COALESCE((SELECT MAX(id) FROM ${t}),0)+1, false)`);
   });
   await src.close();

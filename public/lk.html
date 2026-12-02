@@ -100,7 +100,9 @@ function phoneMask(inp) {
   });
 }
 
+let OPT = { sms: false };
 async function boot() {
+  OPT = await api('/api/me/options').catch(() => OPT);
   try { render(await api('/api/me')); }
   catch (e) { if (e.status === 401) renderLogin(new URLSearchParams(location.search).has('code') ? 'code' : 'login'); else app.innerHTML = `<p class="err">${esc(e.message)}</p>`; }
 }
@@ -117,7 +119,8 @@ function renderLogin(mode) {
       ${code ? `
       <div class="field"><label class="f">Код от администратора</label><input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="6 цифр"></div>
       <div class="field"><label class="f">Придумайте пароль</label><input name="password" type="password" autocomplete="new-password" placeholder="не короче 6 символов"></div>
-      <p class="small muted" style="margin-top:-4px">Код выдаёт администратор клуба на ресепшене — назовите ему свой номер карты или телефон.</p>`
+      ${OPT.sms ? '<button type="button" class="btn" id="getcode" style="width:100%;margin:-4px 0 14px">Получить код по SMS</button>' : ''}
+      <p class="small muted" style="margin-top:-4px">${OPT.sms ? 'Или попросите код у администратора на ресепшене.' : 'Код выдаёт администратор клуба на ресепшене — назовите ему свой номер карты или телефон.'}</p>`
       : `<div class="field"><label class="f">Пароль</label><input name="password" type="password" autocomplete="current-password"></div>`}
       <button class="btn gold submit">${code ? 'Войти и сохранить пароль' : 'Войти'}</button>
       <div class="err" id="err"></div>
@@ -125,6 +128,14 @@ function renderLogin(mode) {
     <p class="small muted" style="text-align:center;margin-top:18px">Ещё не зарегистрированы? <a href="/r">Получите скидку за регистрацию</a></p>`;
   $$('.tabs .chip').forEach(c => c.onclick = () => renderLogin(c.dataset.m));
   const f = $('#lf'); phoneMask(f.phone);
+  $('#getcode') && ($('#getcode').onclick = async () => {
+    $('#err').textContent = '';
+    if (f.phone.value.replace(/\D/g, '').length !== 11) return $('#err').textContent = 'Сначала введите номер телефона';
+    const b = $('#getcode'); b.disabled = true;
+    try { const r = await api('/api/me/sms-code', { method: 'POST', body: { phone: f.phone.value } }); toast(r.message); f.code.focus();
+      let n = 60; const t = setInterval(() => { b.textContent = n > 0 ? `Повторно через ${n--} с` : 'Получить код ещё раз'; if (n < 0) { clearInterval(t); b.disabled = false; } }, 1000); }
+    catch (ex) { $('#err').textContent = ex.message; b.disabled = false; }
+  });
   f.onsubmit = async e => {
     e.preventDefault(); $('#err').textContent = '';
     if (f.phone.value.replace(/\D/g, '').length !== 11) return $('#err').textContent = 'Проверьте номер телефона';

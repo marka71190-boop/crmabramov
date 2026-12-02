@@ -17,6 +17,7 @@ const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
 const DB = require('./db');
+const SMS = require('./sms');
 let db; // открывается в main()
 
 function nowLocal() { return new Date().toLocaleString('sv-SE'); }
@@ -121,6 +122,21 @@ function enrich(c, s = getSettings()) {
   };
 }
 
+// Отправка SMS с записью в журнал sms_log
+async function sendSms(kind, phone, text, ref = {}) {
+  try {
+    const r = await SMS.send(phone, text);
+    await db.run('INSERT INTO sms_log(kind, client_id, campaign_id, phone, text, ok, sms_id, status, cost) VALUES(?,?,?,?,?,1,?,?,?)',
+      [kind, ref.client_id ?? null, ref.campaign_id ?? null, phone, text, r.id == null ? null : String(r.id), r.status, r.cost]);
+    return r;
+  } catch (e) {
+    await db.run('INSERT INTO sms_log(kind, client_id, campaign_id, phone, text, ok, error) VALUES(?,?,?,?,?,0,?)',
+      [kind, ref.client_id ?? null, ref.campaign_id ?? null, phone, text, e.message.slice(0, 300)]).catch(() => {});
+    throw e;
+  }
+}
+const lkCodeText = code => `${code} — код для входа в личный кабинет клуба «Абрамов». Никому его не сообщайте.`;
+
 const CLIENT_SELECT = `
 SELECT c.*,
   (SELECT COUNT(*) FROM visits v WHERE v.client_id=c.id) AS visit_count,
@@ -141,6 +157,7 @@ async function sessionSecret() {
 async function main() {
 db = await DB.open(DATA_DIR);
 await loadSettings();
+await db.run("UPDATE campaigns SET status='interrupted' WHERE status='sending'");
 const SESSION_SECRET = await sessionSecret();
 const app = express();
 app.set('trust proxy', 1);
@@ -386,7 +403,7 @@ app.get('/api/dashboard', auth(), async (req, res) => {
 });
 
 // --- Настройки ---
-app.get('/api/settings', auth(), (req, res) => res.json({ ...getSettings(), time_options: TIME_OPTIONS }));
+app.get('/api/settings', auth(), (req, res) => res.json({ ...getSettings(), time_options: TIME_OPTIONS, sms_enabled: SMS.enabled() }));
 app.put('/api/settings', auth('owner'), async (req, res) => {
   const b = req.body, patch = {};
   for (const k of ['club_name', 'operator_name', 'operator_inn', 'operator_address', 'operator_contact', 'public_url'])
@@ -541,12 +558,18 @@ const guestAudit = (req, c, action, details) =>
 
 // Сотрудник выдаёт гостю одноразовый код для первого входа / восстановления пароля
 app.post('/api/clients/:id/cabinet-code', auth(), async (req, res) => {
-  const c = await db.get('SELECT id, card_no, consent_at FROM clients WHERE id=?', [toId(req.params.id)]);
+  const c = await db.get('SELECT id, card_no, phone, consent_at FROM clients WHERE id=?', [toId(req.params.id)]);
   if (!c) return res.status(404).json({ error: 'Не найден' });
   if (!c.consent_at) return res.status(400).json({ error: 'Сначала нужно согласие клиента на обработку ПД' });
   const code = String(crypto.randomInt(0, 1e6)).padStart(6, '0');
   const expires = new Date(Date.now() + LK_CODE_TTL_H * 3600e3).toLocaleString('sv-SE');
   await db.run('UPDATE clients SET lk_code_hash=?, lk_code_expires=?, lk_code_tries=0 WHERE id=?', [hashCode(code), expires, c.id]);
+  if (req.body?.send_sms) {
+    try { await sendSms('code', c.phone, lkCodeText(code) + ' ' + publicBase(req) + '/lk', { client_id: c.id }); }
+    catch (e) { return res.status(502).json({ error: e.message }); }
+    audit(req, 'Код входа в личный кабинет отправлен по SMS', { id: c.id });
+    return res.json({ sent: true, expires });
+  }
   audit(req, 'Выдан код входа в личный кабинет', { id: c.id });
   res.json({ code, expires, url: publicBase(req) + '/lk' });
 });
@@ -602,6 +625,30 @@ app.post('/api/me/activate', guestLimiter, async (req, res) => {
   guestAudit(req, c, 'Личный кабинет: пароль установлен', null);
   res.json({ ok: true });
 });
+// Гость сам запрашивает код по SMS (первый вход / забыл пароль)
+const smsCodeLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: 5, standardHeaders: true, legacyHeaders: false,
+  message: { error: 'Слишком много запросов кода, попробуйте через час' } });
+app.post('/api/me/sms-code', smsCodeLimiter, async (req, res) => {
+  if (!SMS.enabled()) return res.status(400).json({ error: 'Отправка SMS не подключена — попросите код у администратора' });
+  const phone = normPhone(req.body.phone);
+  if (!phone) return res.status(400).json({ error: 'Проверьте номер телефона' });
+  // Ответ одинаковый, есть номер в базе или нет — чтобы по нему нельзя было проверять чужие телефоны
+  const reply = { ok: true, message: 'Если этот номер есть в базе клуба, на него придёт SMS с кодом' };
+  const c = await db.get('SELECT id, card_no, consent_at FROM clients WHERE phone=?', [phone]);
+  if (!c || !c.consent_at) return res.json(reply);
+  const since = new Date(Date.now() - 60e3).toLocaleString('sv-SE'), day = new Date(Date.now() - 864e5).toLocaleString('sv-SE');
+  const recent = await db.get("SELECT SUM(CASE WHEN at > ? THEN 1 ELSE 0 END) AS m, COUNT(*) AS d FROM sms_log WHERE phone=? AND kind='code' AND at > ?", [since, phone, day]);
+  if (recent.m > 0) return res.status(429).json({ error: 'Код уже отправлен, новый можно запросить через минуту' });
+  if (recent.d >= 5) return res.json(reply);
+  const code = String(crypto.randomInt(0, 1e6)).padStart(6, '0');
+  const expires = new Date(Date.now() + 10 * 60e3).toLocaleString('sv-SE'); // код из SMS живёт 10 минут
+  await db.run('UPDATE clients SET lk_code_hash=?, lk_code_expires=?, lk_code_tries=0 WHERE id=?', [hashCode(code), expires, c.id]);
+  try { await sendSms('code', phone, lkCodeText(code), { client_id: c.id }); }
+  catch (e) { console.error('[sms]', e.message); return res.status(502).json({ error: 'Не удалось отправить SMS, попробуйте позже или обратитесь к администратору' }); }
+  guestAudit(req, c, 'Личный кабинет: код отправлен по SMS', null);
+  res.json(reply);
+});
+app.get('/api/me/options', (req, res) => res.json({ sms: SMS.enabled() }));
 app.post('/api/me/logout', (req, res) => { req.session = null; res.json({ ok: true }); });
 
 app.get('/api/me', guestAuth(), async (req, res) => {
@@ -652,6 +699,70 @@ app.post('/api/me/delete', guestAuth(), guestLimiter, async (req, res) => {
   guestAudit(req, c, 'Личный кабинет: отзыв согласия, данные удалены', { id: c.id });
   req.session = null;
   res.json({ ok: true });
+});
+
+// ---------- SMS-рассылки (только руководство) ----------
+const SEGMENTS = {
+  all: 'Все, кто согласился на рассылку',
+  regular: 'Постоянные гости',
+  new: 'Новые гости',
+  sleeping: 'Давно не были',
+  birthday: 'День рождения в ближайшие 7 дней',
+  no_visits: 'Зарегистрировались, но ещё не приходили',
+};
+async function segmentClients(seg) {
+  const s = getSettings(), today = new Date();
+  let rows = (await db.all(CLIENT_SELECT + ' WHERE c.ads_consent=1 AND c.consent_at IS NOT NULL')).map(c => enrich(c, s));
+  if (seg === 'regular') rows = rows.filter(c => c.is_regular);
+  else if (seg === 'new') rows = rows.filter(c => !c.is_regular);
+  else if (seg === 'sleeping') rows = rows.filter(c => c.last_visit && (today - new Date(c.last_visit)) / 864e5 >= s.sleeping_days);
+  else if (seg === 'birthday') rows = rows.filter(c => { const d = daysToBirthday(c.birth_date); return d !== null && d <= 7; });
+  else if (seg === 'no_visits') rows = rows.filter(c => !c.visit_count);
+  else if (seg?.startsWith('tier:')) rows = rows.filter(c => c.tier_name === seg.slice(5));
+  else if (seg !== 'all') return null;
+  return rows;
+}
+const fillTemplate = (t, c) => t.replace(/\{имя\}/gi, c.first_name).replace(/\{карта\}/gi, c.card).replace(/\{скидка\}/gi, c.discount_percent + '%');
+
+app.get('/api/sms', auth('owner'), async (req, res) => {
+  const cfg = SMS.config();
+  const out = { enabled: !!cfg, sign: cfg?.sign || null, balance: null, balance_error: null, segments: [] };
+  if (cfg) { try { out.balance = await SMS.balance(); } catch (e) { out.balance_error = e.message; } }
+  const tiers = (getSettings().tiers || []).map(t => ['tier:' + t.name, 'Карта «' + t.name + '»']);
+  for (const [k, name] of [...Object.entries(SEGMENTS), ...tiers]) out.segments.push({ key: k, name, count: (await segmentClients(k)).length });
+  out.campaigns = await db.all('SELECT * FROM campaigns ORDER BY id DESC LIMIT 30');
+  out.log = await db.all('SELECT at, kind, phone, ok, status, cost, error FROM sms_log ORDER BY id DESC LIMIT 50');
+  res.json(out);
+});
+app.post('/api/sms/test', auth('owner'), async (req, res) => {
+  const phone = normPhone(req.body.phone), text = clean(req.body.text, 1000);
+  if (!phone || !text) return res.status(400).json({ error: 'Укажите телефон и текст' });
+  try { const r = await sendSms('test', phone, text); audit(req, 'Тестовое SMS', { phone }); res.json({ ok: true, ...r }); }
+  catch (e) { res.status(502).json({ error: e.message }); }
+});
+app.post('/api/sms/campaign', auth('owner'), async (req, res) => {
+  if (!SMS.enabled()) return res.status(400).json({ error: 'SMS не подключены' });
+  const text = clean(req.body.text, 1000), seg = String(req.body.segment || '');
+  if (!text) return res.status(400).json({ error: 'Введите текст рассылки' });
+  const rows = await segmentClients(seg);
+  if (!rows) return res.status(400).json({ error: 'Неизвестная группа получателей' });
+  if (!rows.length) return res.status(400).json({ error: 'В этой группе нет гостей с согласием на рассылку' });
+  if (await db.get("SELECT id FROM campaigns WHERE status='sending'")) return res.status(409).json({ error: 'Предыдущая рассылка ещё отправляется' });
+  const segName = SEGMENTS[seg] || (seg.startsWith('tier:') ? 'Карта «' + seg.slice(5) + '»' : seg);
+  const camp = await db.get('INSERT INTO campaigns(author, segment, text, total) VALUES(?,?,?,?) RETURNING id', [req.session.user.name, segName, text, rows.length]);
+  audit(req, 'SMS-рассылка', { id: camp.id, segment: segName, total: rows.length });
+  res.json({ ok: true, id: camp.id, total: rows.length });
+  // Отправляем в фоне, по одному сообщению (текст персональный)
+  (async () => {
+    let sent = 0, failed = 0, cost = 0;
+    for (const c of rows) {
+      try { const r = await sendSms('campaign', c.phone, fillTemplate(text, c), { client_id: c.id, campaign_id: camp.id }); sent++; cost += r.cost; }
+      catch { failed++; }
+      await db.run('UPDATE campaigns SET sent=?, failed=?, cost=? WHERE id=?', [sent, failed, cost, camp.id]);
+      await new Promise(r => setTimeout(r, 120));
+    }
+    await db.run("UPDATE campaigns SET status='done' WHERE id=?", [camp.id]);
+  })().catch(e => { console.error('[sms campaign]', e.message); db.run("UPDATE campaigns SET status='error' WHERE id=?", [camp.id]).catch(() => {}); });
 });
 
 app.get('/api/qr.svg', auth(), async (req, res) => {
