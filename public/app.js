@@ -129,7 +129,7 @@ async function viewHome() {
     <div class="grid2" style="margin-top:14px">
       ${owner && d.visits_by_month ? `<div class="card"><h3>Визиты по месяцам</h3>${bars(d.visits_by_month)}</div>` : ''}
       <div class="card"><h3>Скидочные карты</h3>
-        ${d.tiers.map(t => `<div class="list-item"><div style="flex:1"><span class="name">${esc(t.name)}</span> <span class="muted small">от ${t.visits} визитов</span></div>
+        ${d.tiers.map(t => `<div class="list-item"><div style="flex:1"><span class="name">${esc(t.name)}</span> <span class="muted small">${t.visits ? 'от ' + t.visits + ' ' + plural(t.visits, 'визита', 'визитов', 'визитов') : 'при регистрации'}</span></div>
         <span class="disc">${t.percent}%</span><span class="badge b-mute">${t.count} ${plural(t.count, 'клиент', 'клиента', 'клиентов')}</span></div>`).join('')}
         <div class="small muted" style="margin-top:10px">Играют компанией: ${d.company_share}% клиентов</div>
       </div>
@@ -285,6 +285,7 @@ async function openClient(id) {
       </div></div><button class="x">×</button></header>
     <div class="body">
       <div class="discount-box">
+        ${c.tier_style ? `<div style="width:150px;flex:none">${clubCardHTML({ style: c.tier_style, tier: c.tier_name, card: c.card, mini: true })}</div>` : ''}
         <div class="big">${c.discount_percent}%</div>
         <div style="flex:1"><div><b>Скидка сейчас</b>${c.discount_reason ? ' — ' + esc(c.discount_reason) : ''}</div>
           <div class="small muted">${c.visit_count} ${plural(c.visit_count, 'визит', 'визита', 'визитов')} · последний: ${c.last_visit ? fmtDate(c.last_visit) + ' (' + ago(c.last_visit) + ')' : 'ещё не было'}</div>
@@ -395,11 +396,13 @@ async function viewSettings() {
     <div class="grid2">
       <div>
         <div class="card"><h3>Скидочные карты по количеству визитов</h3>
-          <p class="small muted">Тарифы, согласованные Иосифом и Колей. Клиент получает карту автоматически, когда набирает нужное число визитов. Скидки не суммируются — действует наибольшая.</p>
+          <p class="small muted">Клиент получает карту автоматически, когда набирает нужное число визитов (0 — карта сразу при регистрации). Скидки не суммируются — действует наибольшая.</p>
           ${!s.tiers_confirmed ? '<div class="warn small">Сейчас стоят примерные значения — замените их на согласованные и нажмите «Сохранить».</div>' : ''}
-          <div class="tier-row small muted"><span>Название карты</span><span>От визитов</span><span>Скидка, %</span><span></span></div>
+          <div class="tier-row small muted"><span>Название карты</span><span>От визитов</span><span>Скидка, %</span><span>Дизайн</span><span></span></div>
           <div id="tiers">${s.tiers.map(tierRow).join('')}</div>
           <button class="btn sm" id="addtier">+ Добавить уровень</button>
+          <div class="section-t">Как выглядят карты</div>
+          <div class="card-gallery" id="gallery"></div>
         </div>
         <div class="card" style="margin-top:14px"><h3>Скидка за регистрацию</h3>
           <div class="row" style="margin-top:12px"><div class="field"><label class="f">Размер, %</label><input id="regp" type="number" min="0" max="100" value="${s.reg_discount_percent}"></div>
@@ -431,10 +434,10 @@ async function viewSettings() {
       </div>
     </div>`;
   $('#regm').value = s.reg_discount_mode;
-  $('#addtier').onclick = () => { $('#tiers').insertAdjacentHTML('beforeend', tierRow({ name: '', visits: '', percent: '' })); wireTiers(); };
+  $('#addtier').onclick = () => { $('#tiers').insertAdjacentHTML('beforeend', tierRow({ name: '', visits: '', percent: '', style: 'chalk' })); wireTiers(); };
   wireTiers();
   $('#saveset').onclick = async () => {
-    const tiers = $$('#tiers .tier-row').map(r => ({ name: $('.tn', r).value, visits: $('.tv', r).value, percent: $('.tp', r).value })).filter(t => t.visits && t.percent !== '');
+    const tiers = readTiers();
     try {
       SETTINGS = { ...(await api('/api/settings', { method: 'PUT', body: {
         tiers, reg_discount_percent: $('#regp').value, reg_discount_mode: $('#regm').value, regular_threshold: $('#thr').value,
@@ -445,8 +448,20 @@ async function viewSettings() {
     } catch (e) { toast(e.message, true); }
   };
 }
-const tierRow = t => `<div class="tier-row"><input class="tn" value="${esc(t.name)}" placeholder="Серебряная"><input class="tv" type="number" min="1" value="${esc(t.visits)}"><input class="tp" type="number" min="0" max="100" value="${esc(t.percent)}"><button class="btn sm danger tx" title="Удалить">×</button></div>`;
-const wireTiers = () => $$('#tiers .tx').forEach(b => b.onclick = () => b.parentElement.remove());
+const tierRow = t => `<div class="tier-row"><input class="tn" value="${esc(t.name)}" placeholder="Название"><input class="tv" type="number" min="0" value="${esc(t.visits)}"><input class="tp" type="number" min="0" max="100" value="${esc(t.percent)}">
+  <select class="ts">${Object.entries(CARD_STYLES).map(([k, n]) => `<option value="${k}" ${t.style === k ? 'selected' : ''}>${esc(n.split(' — ')[0])}</option>`).join('')}</select><button class="btn sm danger tx" title="Удалить">×</button></div>`;
+const readTiers = () => $$('#tiers .tier-row').map(r => ({ name: $('.tn', r).value, visits: $('.tv', r).value, percent: $('.tp', r).value, style: $('.ts', r).value }))
+  .filter(t => t.visits !== '' && t.percent !== '');
+function drawGallery() {
+  const g = $('#gallery'); if (!g) return;
+  g.innerHTML = readTiers().sort((a, b) => a.visits - b.visits).map(t => `<div>${clubCardHTML({ style: t.style, tier: t.name, card: '0001', name: 'Иван Петров', pct: t.percent })}
+    <div class="cap">«${esc(t.name)}» · ${esc(t.percent)}% · ${+t.visits ? 'с ' + esc(t.visits) + '-го визита' : 'сразу при регистрации'}<br>${esc(CARD_STYLES[t.style] || '')}</div></div>`).join('');
+}
+const wireTiers = () => {
+  $$('#tiers .tx').forEach(b => b.onclick = () => { b.parentElement.remove(); drawGallery(); });
+  $$('#tiers input, #tiers select').forEach(i => i.oninput = drawGallery);
+  drawGallery();
+};
 
 // ---------- SMS-рассылки ----------
 const smsParts = t => { const u = /[^\x00-\x7F]/.test(t), one = u ? 70 : 160, many = u ? 67 : 153; return !t.length ? 0 : t.length <= one ? 1 : Math.ceil(t.length / many); };

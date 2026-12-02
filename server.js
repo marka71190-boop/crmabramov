@@ -40,14 +40,20 @@ const DEFAULT_SETTINGS = {
   reg_discount_mode: 'first', // first — на первый визит, permanent — постоянная
   regular_threshold: 3,       // с какого визита клиент «постоянный»
   tiers_confirmed: false,
-  tiers: [
-    { visits: 5, percent: 5, name: 'Серебряная' },
-    { visits: 10, percent: 10, name: 'Золотая' },
-    { visits: 20, percent: 15, name: 'Платиновая' },
-  ],
+  tiers: null, // см. CLUB_TIERS
   sleeping_days: 30,
   consent_version: '1',
 };
+// Клубные карты: «Мел» выдаётся сразу при регистрации, дальше — по числу визитов
+const CLUB_TIERS = [
+  { visits: 0, percent: 3, name: 'Мел', style: 'chalk' },
+  { visits: 5, percent: 5, name: 'Кий', style: 'wood' },
+  { visits: 10, percent: 7, name: 'Сукно', style: 'felt' },
+  { visits: 20, percent: 10, name: 'Дуплет', style: 'duplet' },
+  { visits: 40, percent: 15, name: 'Мастер', style: 'master' },
+];
+DEFAULT_SETTINGS.tiers = CLUB_TIERS;
+const CARD_STYLES = ['chalk', 'wood', 'felt', 'duplet', 'master'];
 let SETTINGS_CACHE = null;
 async function loadSettings() {
   const s = { ...DEFAULT_SETTINGS };
@@ -115,8 +121,9 @@ function enrich(c, s = getSettings()) {
     card: cardStr(c.card_no),
     is_regular: regular,
     tier_name: tier ? tier.name : null,
+    tier_style: tier ? tier.style || null : null,
     tier_percent: tierPct,
-    next_tier: next ? { name: next.name, percent: next.percent, left: next.visits - visits } : null,
+    next_tier: next ? { name: next.name, percent: next.percent, style: next.style || null, left: next.visits - visits } : null,
     discount_percent: discount,
     discount_reason: discount === 0 ? '' : (tierPct >= regPct ? `карта «${tier.name}»` : 'за регистрацию'),
   };
@@ -158,6 +165,12 @@ async function main() {
 db = await DB.open(DATA_DIR);
 await loadSettings();
 await db.run("UPDATE campaigns SET status='interrupted' WHERE status='sending'");
+// Однократно: перейти на клубные карты «Мел → Кий → Сукно → Дуплет → Мастер» (согласовано руководством)
+if (!(await db.get("SELECT 1 AS ok FROM meta WHERE key='tiers_v2'"))) {
+  await saveSettings({ tiers: CLUB_TIERS, tiers_confirmed: true });
+  await db.run("INSERT INTO meta(key,value) VALUES('tiers_v2','1') ON CONFLICT(key) DO NOTHING");
+  await db.run('INSERT INTO audit("user", action, details) VALUES(?,?,?)', ['система', 'Тарифы карт: Мел 3%, Кий 5%, Сукно 7%, Дуплет 10%, Мастер 15%', null]);
+}
 const SESSION_SECRET = await sessionSecret();
 const app = express();
 app.set('trust proxy', 1);
@@ -415,9 +428,10 @@ app.put('/api/settings', auth('owner'), async (req, res) => {
   if ('sleeping_days' in b) patch.sleeping_days = Math.max(7, parseInt(b.sleeping_days, 10) || 30);
   if ('tiers' in b && Array.isArray(b.tiers)) {
     patch.tiers = b.tiers.map(t => ({
-      visits: Math.max(1, parseInt(t.visits, 10) || 1),
+      visits: Math.max(0, parseInt(t.visits, 10) || 0),
       percent: Math.max(0, Math.min(100, Number(t.percent) || 0)),
       name: clean(t.name, 40) || 'Карта',
+      style: CARD_STYLES.includes(t.style) ? t.style : 'chalk',
     })).sort((a, b2) => a.visits - b2.visits).slice(0, 10);
     patch.tiers_confirmed = true;
   }
@@ -659,7 +673,7 @@ app.get('/api/me', guestAuth(), async (req, res) => {
     card: c.card, last_name: c.last_name, first_name: c.first_name, phone: c.phone, birth_date: c.birth_date,
     preferred_time: c.preferred_time, play_mode: c.play_mode, ads_consent: !!c.ads_consent, consent_at: c.consent_at,
     created_at: c.created_at, visit_count: c.visit_count, last_visit: c.last_visit, is_regular: c.is_regular,
-    tier_name: c.tier_name, tier_percent: c.tier_percent, next_tier: c.next_tier,
+    tier_name: c.tier_name, tier_style: c.tier_style, tier_percent: c.tier_percent, next_tier: c.next_tier,
     discount_percent: c.discount_percent, discount_reason: c.discount_reason, visits,
     club: { name: s.club_name, contact: s.operator_contact, time_options: TIME_OPTIONS,
       tiers: [...(s.tiers || [])].sort((a, b) => a.visits - b.visits), reg_discount_percent: s.reg_discount_percent,

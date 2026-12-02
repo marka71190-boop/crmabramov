@@ -122,7 +122,7 @@ tbody tr:last-child td{border-bottom:0}
 .bars{display:flex;align-items:flex-end;gap:6px;height:130px;padding-top:10px}
 .bars .b{flex:1;max-width:48px;display:flex;flex-direction:column;align-items:center;gap:5px;font-size:10.5px;color:var(--muted)}
 .bars .b i{display:block;width:100%;background:linear-gradient(180deg,var(--gold),var(--gold2));border-radius:4px 4px 0 0;min-height:2px}
-.tier-row{display:grid;grid-template-columns:1fr 110px 110px 40px;gap:10px;margin-bottom:8px;align-items:center}
+.tier-row{display:grid;grid-template-columns:1fr 90px 90px 130px 40px;gap:10px;margin-bottom:8px;align-items:center}
 
 @media (max-width:900px){
   .app{grid-template-columns:1fr}
@@ -166,3 +166,70 @@ table.sheet{border-collapse:separate;border-spacing:0;width:max-content;min-widt
 /* Личный кабинет гостя — блок в карточке */
 .lk-box{display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap;background:var(--panel2);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px}
 .lk-code{font-family:var(--serif);font-size:34px;letter-spacing:.12em;color:var(--gold);margin:8px 0 2px;font-variant-numeric:tabular-nums}
+
+/* ===== Клубные карты ===== */
+.ccard{--ink:#f3e6c8;--acc:#d4af6a;--sub:rgba(243,230,200,.7);position:relative;container-type:inline-size;aspect-ratio:1.586;width:100%;
+  border-radius:16px;overflow:hidden;color:var(--ink);isolation:isolate;
+  background:linear-gradient(135deg,#2a2214 0%,#15120c 55%,#0d0c0a 100%);border:1px solid rgba(212,175,106,.45);
+  box-shadow:0 18px 40px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.08)}
+.ccard>*{position:relative;z-index:1}
+.ccard .orn{position:absolute;inset:0;z-index:0;pointer-events:none}
+.ccard:after{content:"";position:absolute;inset:0;z-index:0;pointer-events:none;
+  background:linear-gradient(115deg,transparent 30%,rgba(255,255,255,.07) 45%,transparent 60%)}
+.ccard .cc-top{position:absolute;left:7%;right:7%;top:9%;display:flex;justify-content:space-between;align-items:center}
+.ccard .cc-brand{font-family:var(--serif);font-size:6.2cqw;letter-spacing:.22em;color:var(--acc)}
+.ccard .cc-tier{font-size:3.3cqw;letter-spacing:.16em;text-transform:uppercase;color:var(--acc);border:1px solid currentColor;border-radius:999px;padding:.5cqw 2.6cqw;background:rgba(0,0,0,.18)}
+.ccard .cc-no{position:absolute;left:7%;bottom:30%;font-family:var(--serif);font-size:15cqw;letter-spacing:.14em;line-height:1;font-variant-numeric:tabular-nums;
+  text-shadow:0 2px 0 rgba(0,0,0,.35)}
+.ccard .cc-bot{position:absolute;left:7%;right:7%;bottom:8%;display:flex;justify-content:space-between;align-items:flex-end}
+.ccard .cc-name{font-size:3.6cqw;letter-spacing:.14em;text-transform:uppercase;color:var(--sub)}
+.ccard .cc-pct{font-family:var(--serif);font-size:9.5cqw;color:var(--acc);line-height:.9;text-align:right}
+.ccard .cc-pct small{display:block;font-family:var(--sans);font-size:3cqw;letter-spacing:.16em;text-transform:uppercase;color:var(--sub);margin-bottom:1cqw}
+.ccard.mini{border-radius:9px;box-shadow:0 6px 16px rgba(0,0,0,.45)}
+
+/* Мел — голубой, «меловая пыль» */
+.ccard.t-chalk{--acc:#e6f0f8;--ink:#ffffff;--sub:rgba(230,240,248,.75);border-color:rgba(190,215,235,.55);
+  background:linear-gradient(140deg,#6f97b9 0%,#3c6385 45%,#1d3349 100%)}
+.ccard.t-chalk .orn{background:
+  radial-gradient(circle at 18% 72%,rgba(255,255,255,.18) 0 1px,transparent 2px) 0 0/9px 9px,
+  radial-gradient(circle at 60% 30%,rgba(255,255,255,.12) 0 1px,transparent 2px) 0 0/13px 13px,
+  linear-gradient(160deg,transparent 55%,rgba(255,255,255,.10) 56%,transparent 75%)}
+.ccard.t-chalk .orn:after{content:"";position:absolute;right:8%;top:28%;width:16%;aspect-ratio:1;border-radius:3px;transform:rotate(12deg);
+  background:linear-gradient(145deg,#b7d3ea,#5e8bb3);box-shadow:inset 0 0 0 3px rgba(255,255,255,.25),0 6px 14px rgba(0,0,0,.3);opacity:.85}
+
+/* Кий — орех, медь, кий по диагонали */
+.ccard.t-wood{--acc:#e8ae72;--ink:#fbe9d2;--sub:rgba(251,233,210,.7);border-color:rgba(232,174,114,.5);
+  background:linear-gradient(135deg,#7a4a2a 0%,#4a2b17 50%,#24140a 100%)}
+.ccard.t-wood .orn{background:repeating-linear-gradient(100deg,rgba(0,0,0,0) 0 6px,rgba(0,0,0,.10) 7px,rgba(255,220,180,.05) 9px,rgba(0,0,0,0) 12px)}
+.ccard.t-wood .orn:after{content:"";position:absolute;left:30%;top:46%;width:95%;height:2.4%;transform:rotate(-24deg);transform-origin:left;border-radius:99px;
+  background:linear-gradient(90deg,#f4e4c8 0 3%,#3a7bd5 3% 4.5%,#e9c99a 4.5% 55%,#2b160b 55% 62%,#6b3d20 62%);opacity:.75;box-shadow:0 3px 6px rgba(0,0,0,.35)}
+
+/* Сукно — зелёное, прицельные метки на борту */
+.ccard.t-felt{--acc:#e2c27f;--ink:#f6efd9;--sub:rgba(246,239,217,.72);border:2px solid #5b3a1f;
+  background:radial-gradient(ellipse at 50% 40%,#2a8a59 0%,#17603c 55%,#0b3522 100%)}
+.ccard.t-felt .orn{background:
+  repeating-radial-gradient(circle at 30% 40%,rgba(255,255,255,.025) 0 1px,transparent 1px 3px),
+  linear-gradient(#5b3a1f,#5b3a1f) top/100% 3.2% no-repeat,
+  linear-gradient(#5b3a1f,#5b3a1f) bottom/100% 3.2% no-repeat}
+.ccard.t-felt .orn:after{content:"";position:absolute;left:12%;right:12%;top:.4%;height:2.4%;
+  background:radial-gradient(circle,#f1dfae 0 32%,transparent 36%) 0 0/16.66% 100% repeat-x;opacity:.9}
+
+/* Дуплет — бордо, бронза, два шара */
+.ccard.t-duplet{--acc:#ebbd84;--ink:#fde9e4;--sub:rgba(253,233,228,.7);border-color:rgba(235,189,132,.55);
+  background:linear-gradient(135deg,#8a2433 0%,#4d121c 55%,#22070c 100%)}
+.ccard.t-duplet .orn:before,.ccard.t-duplet .orn:after{content:"";position:absolute;border-radius:50%;aspect-ratio:1}
+.ccard.t-duplet .orn:before{right:5%;top:27%;width:26%;background:radial-gradient(circle at 35% 30%,#fffaf0,#efe0c0 40%,#a8916a 100%);box-shadow:0 8px 18px rgba(0,0,0,.45)}
+.ccard.t-duplet .orn:after{right:23%;top:45%;width:20%;background:radial-gradient(circle at 35% 30%,#ff8f7a,#c4202c 45%,#5c0a12 100%);box-shadow:0 8px 18px rgba(0,0,0,.45)}
+
+/* Мастер — чёрное золото */
+.ccard.t-master{--acc:#f0d28e;--ink:#f7e7bf;--sub:rgba(240,210,142,.7);border:1.5px solid #d4af6a;
+  background:linear-gradient(135deg,#1c1c1f 0%,#0b0b0c 60%,#000 100%);
+  box-shadow:0 18px 40px rgba(0,0,0,.6),0 0 0 1px rgba(0,0,0,.6),inset 0 0 40px rgba(212,175,106,.10)}
+.ccard.t-master .orn{background:repeating-linear-gradient(45deg,rgba(212,175,106,.05) 0 1px,transparent 1px 10px)}
+.ccard.t-master .orn:after{content:"";position:absolute;right:-12%;top:-30%;width:62%;aspect-ratio:1;border-radius:50%;
+  background:radial-gradient(circle at 38% 38%,#fff3cf 0%,#e8c77e 18%,#b8924a 45%,#5c4620 75%,transparent 77%);opacity:.55}
+.ccard.t-master .cc-no{background:linear-gradient(180deg,#fff2cc,#d4af6a 60%,#a07a36);-webkit-background-clip:text;background-clip:text;color:transparent;text-shadow:none}
+
+/* Витрина карт в настройках */
+.card-gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:16px;margin-top:12px}
+.card-gallery .cap{font-size:12px;color:var(--muted);margin-top:8px;text-align:center}
