@@ -55,7 +55,7 @@ async function boot() {
 }
 function renderLogin(setup) {
   root.innerHTML = `<div class="login"><div class="box">
-    <div class="mark">АБРАМОВ</div><div class="sub">Бильярдный клуб · CRM</div>
+    <img class="logo" src="/img/logo.png" alt="Бильярдный клуб «Абрамов»"><div class="sub">CRM</div>
     <form class="card" id="lf">
       ${setup ? `<p class="muted small" style="margin-top:0">Первый запуск. Создайте учётную запись руководителя.</p>
       <div class="field"><label class="f">Ваше имя</label><input name="name" required placeholder="Иосиф"></div>` : ''}
@@ -79,7 +79,7 @@ function renderShell() {
   if (owner) items.push(['sms', 'SMS-рассылки', I.sms], ['settings', 'Тарифы и настройки', I.gear], ['staff', 'Сотрудники', I.staff], ['log', 'Журнал', I.log]);
   root.innerHTML = `<div class="app">
     <aside class="side noprint">
-      <div class="brand"><div class="mark">АБРАМОВ</div><div class="sub">Бильярдный клуб</div></div>
+      <div class="brand"><img class="logo" src="/img/logo.png" alt="Бильярдный клуб «Абрамов»"></div>
       ${items.map(([k, t, ic]) => `<div class="nav" data-v="${k}">${ic}<span>${t}</span></div>`).join('')}
       <div class="me"><div>${esc(ME.name)}</div><div class="muted">${owner ? 'Руководство' : 'Администратор'}</div>
         <a href="#" id="logout" class="small">Выйти</a></div>
@@ -378,8 +378,7 @@ async function viewQR() {
 function qrCard(src) {
   const pct = SETTINGS.reg_discount_percent;
   return `<div class="qrcard" style="width:105mm;min-height:148mm;background:#0b0b0d;border:1px solid #3a3326;border-radius:6px;padding:9mm 8mm;text-align:center;display:flex;flex-direction:column;align-items:center;-webkit-print-color-adjust:exact;print-color-adjust:exact;page-break-inside:avoid">
-    <div style="font-family:var(--serif);font-size:30px;letter-spacing:.24em;color:#d4af6a;padding-left:.24em">АБРАМОВ</div>
-    <div style="font-size:8.5px;letter-spacing:.42em;color:#8e887c;margin:4px 0 18px">БИЛЬЯРДНЫЙ КЛУБ</div>
+    <img src="/img/logo.png" alt="Бильярдный клуб «Абрамов»" style="width:52mm;display:block;margin:0 0 16px">
     <div style="font-family:var(--serif);font-size:23px;line-height:1.15;color:#ece6da">Станьте гостем клуба —<br>получите скидку ${pct}%</div>
     <div style="background:#fff;padding:10px;border-radius:8px;margin:18px 0 14px;width:56mm;height:56mm"><img src="/api/qr.svg?src=${src}" style="width:100%;height:100%;display:block" alt="QR"></div>
     <div style="font-size:12px;color:#ece6da">Наведите камеру телефона</div>

@@ -233,3 +233,14 @@ table.sheet{border-collapse:separate;border-spacing:0;width:max-content;min-widt
 /* Витрина карт в настройках */
 .card-gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:16px;margin-top:12px}
 .card-gallery .cap{font-size:12px;color:var(--muted);margin-top:8px;text-align:center}
+
+/* Логотип */
+img.logo{display:block;height:auto;max-width:100%}
+.brand img.logo{width:150px;margin:0 auto}
+.login img.logo{width:230px;margin:0 auto 6px}
+.login .sub{margin-top:0}
+.hero img.logo{width:min(250px,70vw);margin:0 auto}
+/* Монограмма «А» на клубных картах — окрашивается в цвет карты */
+.ccard .cc-brand{display:flex;align-items:center;gap:2.2cqw}
+.ccard .cc-mono{display:inline-block;width:8.5cqw;aspect-ratio:1;background:var(--acc);
+  -webkit-mask:url(/img/logo-a.png) center/contain no-repeat;mask:url(/img/logo-a.png) center/contain no-repeat}
