@@ -242,5 +242,5 @@ img.logo{display:block;height:auto;max-width:100%}
 .hero img.logo{width:min(250px,70vw);margin:0 auto}
 /* Монограмма «А» на клубных картах — окрашивается в цвет карты */
 .ccard .cc-brand{display:flex;align-items:center;gap:2.2cqw}
-.ccard .cc-mono{display:inline-block;width:8.5cqw;aspect-ratio:1;background:var(--acc);
+.ccard .cc-mono{display:inline-block;width:12cqw;aspect-ratio:1;background:var(--acc);
   -webkit-mask:url(/img/logo-a.png) center/contain no-repeat;mask:url(/img/logo-a.png) center/contain no-repeat}
