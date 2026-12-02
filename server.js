@@ -44,13 +44,13 @@ const DEFAULT_SETTINGS = {
   sleeping_days: 30,
   consent_version: '1',
 };
-// Клубные карты: «Мел» выдаётся сразу при регистрации, дальше — по числу визитов
+// Клубные карты: «Бронза» выдаётся сразу при регистрации, дальше — по числу визитов
 const CLUB_TIERS = [
-  { visits: 0, percent: 3, name: 'Мел', style: 'chalk' },
-  { visits: 5, percent: 5, name: 'Кий', style: 'wood' },
-  { visits: 10, percent: 7, name: 'Сукно', style: 'felt' },
-  { visits: 20, percent: 10, name: 'Дуплет', style: 'duplet' },
-  { visits: 40, percent: 15, name: 'Мастер', style: 'master' },
+  { visits: 0, percent: 3, name: 'Бронза', style: 'chalk' },
+  { visits: 5, percent: 5, name: 'Серебро', style: 'wood' },
+  { visits: 10, percent: 7, name: 'Золото', style: 'felt' },
+  { visits: 20, percent: 10, name: 'Рубин', style: 'duplet' },
+  { visits: 40, percent: 15, name: 'Абрамов Платина', style: 'master' },
 ];
 DEFAULT_SETTINGS.tiers = CLUB_TIERS;
 const CARD_STYLES = ['chalk', 'wood', 'felt', 'duplet', 'master'];
@@ -169,7 +169,17 @@ await db.run("UPDATE campaigns SET status='interrupted' WHERE status='sending'")
 if (!(await db.get("SELECT 1 AS ok FROM meta WHERE key='tiers_v2'"))) {
   await saveSettings({ tiers: CLUB_TIERS, tiers_confirmed: true });
   await db.run("INSERT INTO meta(key,value) VALUES('tiers_v2','1') ON CONFLICT(key) DO NOTHING");
-  await db.run('INSERT INTO audit("user", action, details) VALUES(?,?,?)', ['система', 'Тарифы карт: Мел 3%, Кий 5%, Сукно 7%, Дуплет 10%, Мастер 15%', null]);
+  await db.run('INSERT INTO audit("user", action, details) VALUES(?,?,?)', ['система', 'Тарифы карт: Бронза 3%, Серебро 5%, Золото 7%, Рубин 10%, Абрамов Платина 15%', null]);
+}
+// Однократно: переименовать карты первой версии (проценты, визиты и дизайн не трогаем)
+if (!(await db.get("SELECT 1 AS ok FROM meta WHERE key='tiers_v3'"))) {
+  const ren = { 'Мел': 'Бронза', 'Кий': 'Серебро', 'Сукно': 'Золото', 'Дуплет': 'Рубин', 'Мастер': 'Абрамов Платина' };
+  const cur = getSettings().tiers || [];
+  if (cur.some(t => ren[t.name])) {
+    await saveSettings({ tiers: cur.map(t => ({ ...t, name: ren[t.name] || t.name })) });
+    await db.run('INSERT INTO audit("user", action, details) VALUES(?,?,?)', ['система', 'Карты переименованы: Бронза, Серебро, Золото, Рубин, Абрамов Платина', null]);
+  }
+  await db.run("INSERT INTO meta(key,value) VALUES('tiers_v3','1') ON CONFLICT(key) DO NOTHING");
 }
 const SESSION_SECRET = await sessionSecret();
 const app = express();

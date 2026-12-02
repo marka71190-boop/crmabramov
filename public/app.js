@@ -449,7 +449,7 @@ async function viewSettings() {
   };
 }
 const tierRow = t => `<div class="tier-row"><input class="tn" value="${esc(t.name)}" placeholder="Название"><input class="tv" type="number" min="0" value="${esc(t.visits)}"><input class="tp" type="number" min="0" max="100" value="${esc(t.percent)}">
-  <select class="ts">${Object.entries(CARD_STYLES).map(([k, n]) => `<option value="${k}" ${t.style === k ? 'selected' : ''}>${esc(n.split(' — ')[0])}</option>`).join('')}</select><button class="btn sm danger tx" title="Удалить">×</button></div>`;
+  <select class="ts">${Object.entries(CARD_STYLES).map(([k, n]) => `<option value="${k}" ${t.style === k ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select><button class="btn sm danger tx" title="Удалить">×</button></div>`;
 const readTiers = () => $$('#tiers .tier-row').map(r => ({ name: $('.tn', r).value, visits: $('.tv', r).value, percent: $('.tp', r).value, style: $('.ts', r).value }))
   .filter(t => t.visits !== '' && t.percent !== '');
 function drawGallery() {
