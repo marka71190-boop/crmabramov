@@ -1,13 +1,12 @@
 'use strict';
 /*
  * CRM бильярдного клуба «Абрамов»
- * Node.js + Express + SQLite. Один процесс, одна папка с данными (DATA_DIR).
+ * Node.js + Express + PostgreSQL (Timeweb Cloud) или SQLite-файл для локального запуска.
  */
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const express = require('express');
-const { DatabaseSync } = require('node:sqlite'); // встроенная в Node.js база, без внешних модулей
 const bcrypt = require('bcryptjs');
 const QRCode = require('qrcode');
 const cookieSession = require('cookie-session');
@@ -17,98 +16,15 @@ const PORT = process.env.PORT || 3000;
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
-// Секрет для cookie: из переменной окружения или сгенерированный и сохранённый в папке данных
-let SESSION_SECRET = process.env.SESSION_SECRET;
-if (!SESSION_SECRET) {
-  const f = path.join(DATA_DIR, '.secret');
-  if (!fs.existsSync(f)) fs.writeFileSync(f, crypto.randomBytes(32).toString('hex'));
-  SESSION_SECRET = fs.readFileSync(f, 'utf8').trim();
-}
+const DB = require('./db');
+let db; // открывается в main()
 
-// ---------- База данных ----------
-const db = new DatabaseSync(path.join(DATA_DIR, 'crm.sqlite'));
-db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
-// Транзакция: всё или ничего
-db.transaction = fn => () => {
-  db.exec('BEGIN IMMEDIATE');
-  try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; }
-};
+function nowLocal() { return new Date().toLocaleString('sv-SE'); }
 
-db.exec(`
-CREATE TABLE IF NOT EXISTS users (
-  id INTEGER PRIMARY KEY,
-  login TEXT UNIQUE NOT NULL,
-  name TEXT NOT NULL,
-  password_hash TEXT NOT NULL,
-  role TEXT NOT NULL CHECK (role IN ('admin','owner')),
-  active INTEGER NOT NULL DEFAULT 1,
-  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
-);
-CREATE TABLE IF NOT EXISTS clients (
-  id INTEGER PRIMARY KEY,
-  last_name TEXT NOT NULL,
-  first_name TEXT NOT NULL,
-  phone TEXT UNIQUE NOT NULL,
-  birth_date TEXT,
-  status_mode TEXT NOT NULL DEFAULT 'auto' CHECK (status_mode IN ('auto','regular','new')),
-  preferred_time TEXT NOT NULL DEFAULT '',
-  play_mode TEXT NOT NULL DEFAULT '' ,
-  comment TEXT NOT NULL DEFAULT '',
-  source TEXT NOT NULL DEFAULT 'admin',
-  consent_at TEXT,
-  consent_ip TEXT,
-  consent_version TEXT,
-  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-  updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
-);
-CREATE TABLE IF NOT EXISTS visits (
-  id INTEGER PRIMARY KEY,
-  client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
-  visit_date TEXT NOT NULL,
-  company_size INTEGER NOT NULL DEFAULT 1,
-  discount_percent INTEGER NOT NULL DEFAULT 0,
-  note TEXT NOT NULL DEFAULT '',
-  created_by TEXT,
-  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
-);
-CREATE INDEX IF NOT EXISTS idx_visits_client ON visits(client_id, visit_date);
-CREATE TABLE IF NOT EXISTS notes (
-  id INTEGER PRIMARY KEY,
-  client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
-  text TEXT NOT NULL,
-  author TEXT,
-  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
-);
-CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS audit (
-  id INTEGER PRIMARY KEY,
-  at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-  user TEXT, action TEXT, details TEXT
-);
-`);
-
-if (!db.prepare("SELECT 1 FROM pragma_table_info('clients') WHERE name='ads_consent'").get())
-  db.exec('ALTER TABLE clients ADD COLUMN ads_consent INTEGER NOT NULL DEFAULT 0');
-
-if (!db.prepare("SELECT 1 FROM pragma_table_info('clients') WHERE name='card_no'").get()) {
-  db.exec('ALTER TABLE clients ADD COLUMN card_no INTEGER');
-  db.exec('UPDATE clients SET card_no = id WHERE card_no IS NULL');
-}
-db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_clients_card ON clients(card_no)');
-{ // счётчик номеров никогда не бывает меньше уже выданных
-  const r = db.prepare("SELECT value FROM settings WHERE key='card_counter'").get();
-  const m = db.prepare('SELECT COALESCE(MAX(card_no),0) m FROM clients').get().m;
-  if (!r || Number(JSON.parse(r.value)) < m)
-    db.prepare("INSERT INTO settings(key,value) VALUES('card_counter',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(m));
-}
-
-// Постоянный номер карты: только растёт, удалённые номера не переиспользуются
-function nextCardNo() {
-  const row = db.prepare("SELECT value FROM settings WHERE key='card_counter'").get();
-  const maxNow = db.prepare('SELECT COALESCE(MAX(card_no),0) m FROM clients').get().m;
-  const n = Math.max(row ? Number(JSON.parse(row.value)) : 0, maxNow) + 1;
-  db.prepare("INSERT INTO settings(key,value) VALUES('card_counter',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(n));
-  return n;
+// Постоянный номер карты: атомарный счётчик, удалённые номера не переиспользуются
+async function nextCardNo(q) {
+  const r = await q.run("UPDATE counters SET value = value + 1 WHERE name='card' RETURNING value");
+  return r.rows[0].value;
 }
 const cardStr = n => n == null ? '' : String(n).padStart(4, '0');
 
@@ -131,16 +47,22 @@ const DEFAULT_SETTINGS = {
   sleeping_days: 30,
   consent_version: '1',
 };
-function getSettings() {
+let SETTINGS_CACHE = null;
+async function loadSettings() {
   const s = { ...DEFAULT_SETTINGS };
-  for (const r of db.prepare('SELECT key, value FROM settings').all()) {
+  for (const r of await db.all('SELECT key, value FROM settings')) {
     try { s[r.key] = JSON.parse(r.value); } catch { /* skip */ }
   }
+  SETTINGS_CACHE = s;
   return s;
 }
-function saveSettings(patch) {
-  const up = db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
-  db.transaction(() => { for (const [k, v] of Object.entries(patch)) up.run(k, JSON.stringify(v)); })();
+function getSettings() { return { ...SETTINGS_CACHE }; }
+async function saveSettings(patch) {
+  await db.tx(async q => {
+    for (const [k, v] of Object.entries(patch))
+      await q.run('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', [k, JSON.stringify(v)]);
+  });
+  await loadSettings();
 }
 
 // ---------- Вспомогательные ----------
@@ -154,6 +76,7 @@ function localDate(d = new Date()) {
   const z = new Date(d.getTime() - d.getTimezoneOffset() * 60000);
   return z.toISOString().slice(0, 10);
 }
+function toId(v) { const n = parseInt(v, 10); return Number.isSafeInteger(n) && n > 0 ? n : null; }
 function clean(s, max = 200) { return String(s ?? '').trim().slice(0, max); }
 function validDate(s) {
   if (!s) return null;
@@ -167,8 +90,9 @@ function cleanTimes(v) {
   return arr.map(x => x.trim()).filter(x => TIME_OPTIONS.includes(x)).join(',');
 }
 function audit(req, action, details) {
-  db.prepare('INSERT INTO audit(user, action, details) VALUES(?,?,?)')
-    .run(req.session?.user?.name || 'гость', action, details ? JSON.stringify(details) : null);
+  db.run('INSERT INTO audit("user", action, details) VALUES(?,?,?)',
+    [req.session?.user?.name || 'гость', action, details ? JSON.stringify(details) : null])
+    .catch(e => console.error('[audit]', e.message));
 }
 
 // Расчёт статуса и скидки клиента
@@ -202,6 +126,19 @@ SELECT c.*,
 FROM clients c`;
 
 // ---------- Приложение ----------
+async function sessionSecret() {
+  if (process.env.SESSION_SECRET) return process.env.SESSION_SECRET;
+  const r = await db.get("SELECT value FROM meta WHERE key='session_secret'");
+  if (r) return r.value;
+  const v = crypto.randomBytes(32).toString('hex');
+  await db.run("INSERT INTO meta(key,value) VALUES('session_secret',?) ON CONFLICT(key) DO NOTHING", [v]);
+  return (await db.get("SELECT value FROM meta WHERE key='session_secret'")).value;
+}
+
+async function main() {
+db = await DB.open(DATA_DIR);
+await loadSettings();
+const SESSION_SECRET = await sessionSecret();
 const app = express();
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
@@ -210,17 +147,17 @@ app.use(cookieSession({
   name: 'abr_sess', secret: SESSION_SECRET, httpOnly: true, sameSite: 'lax',
   secure: process.env.COOKIE_SECURE === '1', maxAge: 12 * 60 * 60 * 1000,
 }));
-app.use((req, res, next) => {
+app.use(async (req, res, next) => {
   res.set('X-Content-Type-Options', 'nosniff');
   res.set('Referrer-Policy', 'same-origin');
   next();
 });
 
 function auth(role) {
-  return (req, res, next) => {
+  return async (req, res, next) => {
     const u = req.session?.user;
     if (!u) return res.status(401).json({ error: 'Нужно войти' });
-    const fresh = db.prepare('SELECT id, login, name, role, active FROM users WHERE id=?').get(u.id);
+    const fresh = await db.get('SELECT id, login, name, role, active FROM users WHERE id=?', [u.id]);
     if (!fresh || !fresh.active) { req.session = null; return res.status(401).json({ error: 'Доступ закрыт' }); }
     req.session.user = { id: fresh.id, login: fresh.login, name: fresh.name, role: fresh.role };
     if (role === 'owner' && fresh.role !== 'owner') return res.status(403).json({ error: 'Только для руководства' });
@@ -231,34 +168,35 @@ function auth(role) {
 // --- Вход / первый запуск ---
 const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, standardHeaders: true, legacyHeaders: false });
 
-app.get('/api/session', (req, res) => {
-  const needsSetup = db.prepare('SELECT COUNT(*) n FROM users').get().n === 0;
+app.get('/api/session', async (req, res) => {
+  const needsSetup = (await db.get('SELECT COUNT(*) AS n FROM users')).n === 0;
   res.json({ user: req.session?.user || null, needsSetup });
 });
-app.post('/api/setup', loginLimiter, (req, res) => {
-  if (db.prepare('SELECT COUNT(*) n FROM users').get().n > 0) return res.status(400).json({ error: 'Уже настроено' });
+app.post('/api/setup', loginLimiter, async (req, res) => {
+  if ((await db.get('SELECT COUNT(*) AS n FROM users')).n > 0) return res.status(400).json({ error: 'Уже настроено' });
   const login = clean(req.body.login, 40).toLowerCase(), name = clean(req.body.name, 80), pw = String(req.body.password || '');
   if (!login || !name || pw.length < 8) return res.status(400).json({ error: 'Заполните все поля, пароль не короче 8 символов' });
-  const info = db.prepare('INSERT INTO users(login,name,password_hash,role) VALUES(?,?,?,?)').run(login, name, bcrypt.hashSync(pw, 10), 'owner');
-  req.session.user = { id: info.lastInsertRowid, login, name, role: 'owner' };
+  const info = await db.get('INSERT INTO users(login,name,password_hash,role) VALUES(?,?,?,?) RETURNING id', [login, name, bcrypt.hashSync(pw, 10), 'owner']);
+  req.session.user = { id: info.id, login, name, role: 'owner' };
   audit(req, 'Первый запуск', { login });
   res.json({ ok: true });
 });
-app.post('/api/login', loginLimiter, (req, res) => {
-  const u = db.prepare('SELECT * FROM users WHERE login=? AND active=1').get(clean(req.body.login, 40).toLowerCase());
+app.post('/api/login', loginLimiter, async (req, res) => {
+  const u = await db.get('SELECT * FROM users WHERE login=? AND active=1', [clean(req.body.login, 40).toLowerCase()]);
   if (!u || !bcrypt.compareSync(String(req.body.password || ''), u.password_hash))
     return res.status(401).json({ error: 'Неверный логин или пароль' });
   req.session.user = { id: u.id, login: u.login, name: u.name, role: u.role };
   audit(req, 'Вход', null);
   res.json({ ok: true });
 });
-app.post('/api/logout', (req, res) => { req.session = null; res.json({ ok: true }); });
+app.post('/api/logout', async (req, res) => { req.session = null; res.json({ ok: true }); });
 
 // --- Клиенты ---
-app.get('/api/clients', auth(), (req, res) => {
+app.get('/api/clients', auth(), async (req, res) => {
   const s = getSettings();
   const q = clean(req.query.q, 100).toLowerCase();
-  let rows = db.prepare(CLIENT_SELECT + ' ORDER BY c.last_name COLLATE NOCASE, c.first_name').all().map(c => enrich(c, s));
+  let rows = (await db.all(CLIENT_SELECT)).map(c => enrich(c, s))
+    .sort((a, b) => a.last_name.localeCompare(b.last_name, 'ru', { sensitivity: 'base' }) || a.first_name.localeCompare(b.first_name, 'ru'));
   if (q) {
     const digits = q.replace(/\D/g, '');
     const cardQ = /^\s*(№|#|n)?\s*\d{1,6}\s*$/i.test(q) ? parseInt(digits, 10) : null;
@@ -308,99 +246,102 @@ function readClientBody(b, partial = false) {
   return out;
 }
 
-app.get('/api/clients/:id', auth(), (req, res) => {
-  const c = db.prepare(CLIENT_SELECT + ' WHERE c.id=?').get(req.params.id);
+app.get('/api/clients/:id', auth(), async (req, res) => {
+  const id = toId(req.params.id); if (!id) return res.status(404).json({ error: 'Не найден' });
+  const c = await db.get(CLIENT_SELECT + ' WHERE c.id=?', [id]);
   if (!c) return res.status(404).json({ error: 'Не найден' });
-  c.visits = db.prepare('SELECT * FROM visits WHERE client_id=? ORDER BY visit_date DESC, id DESC').all(c.id);
-  c.notes = db.prepare('SELECT * FROM notes WHERE client_id=? ORDER BY id DESC').all(c.id);
+  c.visits = await db.all('SELECT * FROM visits WHERE client_id=? ORDER BY visit_date DESC, id DESC', [c.id]);
+  c.notes = await db.all('SELECT * FROM notes WHERE client_id=? ORDER BY id DESC', [c.id]);
   res.json(enrich(c));
 });
 
-app.post('/api/clients', auth(), (req, res) => {
+app.post('/api/clients', auth(), async (req, res) => {
   try {
     const d = readClientBody(req.body);
-    const dup = db.prepare('SELECT id FROM clients WHERE phone=?').get(d.phone);
+    const dup = await db.get('SELECT id FROM clients WHERE phone=?', [d.phone]);
     if (dup) return res.status(409).json({ error: 'Клиент с таким телефоном уже есть', id: dup.id });
     if (req.body.consent_paper) { d.consent_at = new Date().toLocaleString('sv-SE'); d.consent_version = 'бумажное'; }
-    let info;
-    db.transaction(() => {
-    d.card_no = nextCardNo();
-    const cols = Object.keys(d);
-    info = db.prepare(`INSERT INTO clients(${cols.join(',')}, source) VALUES(${cols.map(() => '?').join(',')}, 'admin')`).run(...cols.map(k => d[k]));
-    })();
-    audit(req, 'Создан клиент', { id: info.lastInsertRowid, phone: d.phone });
-    res.json({ id: info.lastInsertRowid, card: cardStr(d.card_no) });
+    const info = await db.tx(async q => {
+      d.card_no = await nextCardNo(q);
+      const cols = Object.keys(d);
+      return q.get(`INSERT INTO clients(${cols.join(',')}, source) VALUES(${cols.map(() => '?').join(',')}, 'admin') RETURNING id`, cols.map(k => d[k]));
+    });
+    audit(req, 'Создан клиент', { id: info.id, phone: d.phone });
+    res.json({ id: info.id, card: cardStr(d.card_no) });
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
 
-app.put('/api/clients/:id', auth(), (req, res) => {
+app.put('/api/clients/:id', auth(), async (req, res) => {
   try {
     const d = readClientBody(req.body, true);
     if (d.phone) {
-      const dup = db.prepare('SELECT id FROM clients WHERE phone=? AND id<>?').get(d.phone, req.params.id);
+      const dup = await db.get('SELECT id FROM clients WHERE phone=? AND id<>?', [d.phone, toId(req.params.id)]);
       if (dup) return res.status(409).json({ error: 'Этот телефон уже у другого клиента' });
     }
     const cols = Object.keys(d);
     if (!cols.length) return res.json({ ok: true });
-    const r = db.prepare(`UPDATE clients SET ${cols.map(k => k + '=?').join(',')}, updated_at=datetime('now','localtime') WHERE id=?`)
-      .run(...cols.map(k => d[k]), req.params.id);
+    const r = await db.run(`UPDATE clients SET ${cols.map(k => k + '=?').join(',')}, updated_at=? WHERE id=?`,
+      [...cols.map(k => d[k]), nowLocal(), toId(req.params.id)]);
     if (!r.changes) return res.status(404).json({ error: 'Не найден' });
     audit(req, 'Изменён клиент', { id: +req.params.id, fields: cols });
     res.json({ ok: true });
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
 
-app.delete('/api/clients/:id', auth('owner'), (req, res) => {
-  const c = db.prepare('SELECT phone FROM clients WHERE id=?').get(req.params.id);
+app.delete('/api/clients/:id', auth('owner'), async (req, res) => {
+  const c = await db.get('SELECT phone FROM clients WHERE id=?', [toId(req.params.id)]);
   if (!c) return res.status(404).json({ error: 'Не найден' });
-  db.prepare('DELETE FROM clients WHERE id=?').run(req.params.id);
+  await db.run('DELETE FROM clients WHERE id=?', [toId(req.params.id)]);
   audit(req, 'Удалён клиент (по запросу/отзыв согласия)', { id: +req.params.id });
   res.json({ ok: true });
 });
 
 // --- Визиты ---
-app.post('/api/clients/:id/visits', auth(), (req, res) => {
-  const c = db.prepare(CLIENT_SELECT + ' WHERE c.id=?').get(req.params.id);
+app.post('/api/clients/:id/visits', auth(), async (req, res) => {
+  const c = await db.get(CLIENT_SELECT + ' WHERE c.id=?', [toId(req.params.id)]);
   if (!c) return res.status(404).json({ error: 'Не найден' });
   const date = validDate(req.body.visit_date) || localDate();
   const size = Math.max(1, Math.min(50, parseInt(req.body.company_size, 10) || 1));
   const disc = enrich(c).discount_percent; // скидка, действовавшая на момент визита
-  db.prepare('INSERT INTO visits(client_id, visit_date, company_size, discount_percent, note, created_by) VALUES(?,?,?,?,?,?)')
-    .run(c.id, date, size, disc, clean(req.body.note, 500), req.session.user.name);
-  db.prepare("UPDATE clients SET play_mode=?, updated_at=datetime('now','localtime') WHERE id=?").run(size >= 2 ? 'company' : 'solo', c.id);
+  await db.tx(async q => {
+    await q.run('INSERT INTO visits(client_id, visit_date, company_size, discount_percent, note, created_by) VALUES(?,?,?,?,?,?)',
+      [c.id, date, size, disc, clean(req.body.note, 500), req.session.user.name]);
+    await q.run('UPDATE clients SET play_mode=?, updated_at=? WHERE id=?', [size >= 2 ? 'company' : 'solo', nowLocal(), c.id]);
+  });
   audit(req, 'Визит', { id: c.id, date, size });
-  const after = enrich(db.prepare(CLIENT_SELECT + ' WHERE c.id=?').get(c.id));
+  const after = enrich(await db.get(CLIENT_SELECT + ' WHERE c.id=?', [c.id]));
   res.json({ ok: true, applied_discount: disc, client: after });
 });
-app.delete('/api/visits/:id', auth(), (req, res) => {
-  const r = db.prepare('DELETE FROM visits WHERE id=?').run(req.params.id);
+app.delete('/api/visits/:id', auth(), async (req, res) => {
+  const r = await db.run('DELETE FROM visits WHERE id=?', [toId(req.params.id)]);
   audit(req, 'Удалён визит', { id: +req.params.id });
   res.json({ ok: !!r.changes });
 });
 
-app.get('/api/visits', auth(), (req, res) => {
-  res.json(db.prepare(`SELECT v.*, c.card_no, c.last_name, c.first_name, c.phone FROM visits v
-    JOIN clients c ON c.id=v.client_id ORDER BY v.visit_date DESC, v.id DESC`).all()
+app.get('/api/visits', auth(), async (req, res) => {
+  res.json((await db.all(`SELECT v.*, c.card_no, c.last_name, c.first_name, c.phone FROM visits v
+    JOIN clients c ON c.id=v.client_id ORDER BY v.visit_date DESC, v.id DESC`))
     .map(v => ({ ...v, card: cardStr(v.card_no) })));
 });
 
 // --- Заметки (проработка клиента) ---
-app.post('/api/clients/:id/notes', auth(), (req, res) => {
+app.post('/api/clients/:id/notes', auth(), async (req, res) => {
   const t = clean(req.body.text, 3000);
   if (!t) return res.status(400).json({ error: 'Пустая заметка' });
-  if (!db.prepare('SELECT 1 FROM clients WHERE id=?').get(req.params.id)) return res.status(404).json({ error: 'Не найден' });
-  db.prepare('INSERT INTO notes(client_id, text, author) VALUES(?,?,?)').run(req.params.id, t, req.session.user.name);
+  const cid = toId(req.params.id);
+  if (!cid || !(await db.get('SELECT 1 AS ok FROM clients WHERE id=?', [cid]))) return res.status(404).json({ error: 'Не найден' });
+  await db.run('INSERT INTO notes(client_id, text, author) VALUES(?,?,?)', [cid, t, req.session.user.name]);
   res.json({ ok: true });
 });
-app.delete('/api/notes/:id', auth(), (req, res) => {
-  db.prepare('DELETE FROM notes WHERE id=?').run(req.params.id);
+app.delete('/api/notes/:id', auth(), async (req, res) => {
+  await db.run('DELETE FROM notes WHERE id=?', [toId(req.params.id)]);
   res.json({ ok: true });
 });
 
 // --- Сводка ---
-app.get('/api/dashboard', auth(), (req, res) => {
+app.get('/api/dashboard', auth(), async (req, res) => {
   const s = getSettings();
-  const all = db.prepare(CLIENT_SELECT).all().map(c => enrich(c, s));
+  const all = (await db.all(CLIENT_SELECT)).map(c => enrich(c, s));
   const month = localDate().slice(0, 7);
   const today = new Date();
   const birthdays = all.filter(c => { const d = daysToBirthday(c.birth_date); return d !== null && d <= 7; })
@@ -412,8 +353,8 @@ app.get('/api/dashboard', auth(), (req, res) => {
     regular: all.filter(c => c.is_regular).length,
     new_this_month: all.filter(c => c.created_at.startsWith(month)).length,
     via_qr: all.filter(c => c.source !== 'admin').length,
-    visits_this_month: db.prepare("SELECT COUNT(*) n FROM visits WHERE substr(visit_date,1,7)=?").get(month).n,
-    visits_today: db.prepare("SELECT COUNT(*) n FROM visits WHERE visit_date=date('now','localtime')").get().n,
+    visits_this_month: (await db.get('SELECT COUNT(*) AS n FROM visits WHERE visit_date >= ? AND visit_date <= ?', [month + '-01', month + '-31'])).n,
+    visits_today: (await db.get('SELECT COUNT(*) AS n FROM visits WHERE visit_date=?', [localDate()])).n,
     company_share: all.length ? Math.round(100 * all.filter(c => c.play_mode === 'company').length / all.length) : 0,
     sleeping,
     birthdays,
@@ -423,16 +364,20 @@ app.get('/api/dashboard', auth(), (req, res) => {
       .map(c => ({ id: c.id, name: c.last_name + ' ' + c.first_name, created_at: c.created_at, source: c.source })),
   };
   if (req.session.user.role === 'owner') {
-    const byMonth = db.prepare(`SELECT substr(visit_date,1,7) m, COUNT(*) n FROM visits
-      WHERE visit_date >= date('now','localtime','-11 months','start of month') GROUP BY m ORDER BY m`).all();
-    out.visits_by_month = byMonth;
+    const d0 = new Date(); d0.setDate(1); d0.setMonth(d0.getMonth() - 11);
+    const from = localDate(d0).slice(0, 7) + '-01';
+    const counts = {};
+    for (const v of await db.all('SELECT visit_date FROM visits WHERE visit_date >= ?', [from])) {
+      const m = v.visit_date.slice(0, 7); counts[m] = (counts[m] || 0) + 1;
+    }
+    out.visits_by_month = Object.keys(counts).sort().map(m => ({ m, n: counts[m] }));
   }
   res.json(out);
 });
 
 // --- Настройки ---
 app.get('/api/settings', auth(), (req, res) => res.json({ ...getSettings(), time_options: TIME_OPTIONS }));
-app.put('/api/settings', auth('owner'), (req, res) => {
+app.put('/api/settings', auth('owner'), async (req, res) => {
   const b = req.body, patch = {};
   for (const k of ['club_name', 'operator_name', 'operator_inn', 'operator_address', 'operator_contact', 'public_url'])
     if (k in b) patch[k] = clean(b[k], 300);
@@ -453,48 +398,46 @@ app.put('/api/settings', auth('owner'), (req, res) => {
   // Если меняются реквизиты оператора — новая версия согласия
   if (['operator_name', 'operator_inn', 'operator_address'].some(k => k in patch && patch[k] !== old[k]))
     patch.consent_version = String((parseInt(old.consent_version, 10) || 1) + 1);
-  saveSettings(patch);
+  await saveSettings(patch);
   audit(req, 'Настройки', Object.keys(patch));
   res.json(getSettings());
 });
 
 // --- Сотрудники ---
-app.get('/api/users', auth('owner'), (req, res) =>
-  res.json(db.prepare('SELECT id, login, name, role, active, created_at FROM users ORDER BY id').all()));
-app.post('/api/users', auth('owner'), (req, res) => {
+app.get('/api/users', auth('owner'), async (req, res) =>
+  res.json(await db.all('SELECT id, login, name, role, active, created_at FROM users ORDER BY id')));
+app.post('/api/users', auth('owner'), async (req, res) => {
   const login = clean(req.body.login, 40).toLowerCase(), name = clean(req.body.name, 80), pw = String(req.body.password || '');
   const role = req.body.role === 'owner' ? 'owner' : 'admin';
   if (!/^[a-z0-9._-]{3,40}$/.test(login)) return res.status(400).json({ error: 'Логин: латиница/цифры, от 3 символов' });
   if (!name || pw.length < 8) return res.status(400).json({ error: 'Укажите имя и пароль от 8 символов' });
   try {
-    db.prepare('INSERT INTO users(login,name,password_hash,role) VALUES(?,?,?,?)').run(login, name, bcrypt.hashSync(pw, 10), role);
+    await db.run('INSERT INTO users(login,name,password_hash,role) VALUES(?,?,?,?)', [login, name, bcrypt.hashSync(pw, 10), role]);
   } catch { return res.status(409).json({ error: 'Такой логин уже есть' }); }
   audit(req, 'Добавлен сотрудник', { login, role });
   res.json({ ok: true });
 });
-app.put('/api/users/:id', auth('owner'), (req, res) => {
-  const u = db.prepare('SELECT * FROM users WHERE id=?').get(req.params.id);
+app.put('/api/users/:id', auth('owner'), async (req, res) => {
+  const u = await db.get('SELECT * FROM users WHERE id=?', [toId(req.params.id)]);
   if (!u) return res.status(404).json({ error: 'Не найден' });
-  const owners = db.prepare("SELECT COUNT(*) n FROM users WHERE role='owner' AND active=1").get().n;
+  const owners = (await db.get("SELECT COUNT(*) AS n FROM users WHERE role='owner' AND active=1")).n;
   if (u.role === 'owner' && owners <= 1 && (req.body.active === false || req.body.role === 'admin'))
     return res.status(400).json({ error: 'Нельзя отключить последнего руководителя' });
-  if ('active' in req.body) db.prepare('UPDATE users SET active=? WHERE id=?').run(req.body.active ? 1 : 0, u.id);
-  if (req.body.role) db.prepare('UPDATE users SET role=? WHERE id=?').run(req.body.role === 'owner' ? 'owner' : 'admin', u.id);
-  if (req.body.password) {
-    if (String(req.body.password).length < 8) return res.status(400).json({ error: 'Пароль от 8 символов' });
-    db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(bcrypt.hashSync(String(req.body.password), 10), u.id);
-  }
+  if (req.body.password && String(req.body.password).length < 8) return res.status(400).json({ error: 'Пароль от 8 символов' });
+  if ('active' in req.body) await db.run('UPDATE users SET active=? WHERE id=?', [req.body.active ? 1 : 0, u.id]);
+  if (req.body.role) await db.run('UPDATE users SET role=? WHERE id=?', [req.body.role === 'owner' ? 'owner' : 'admin', u.id]);
+  if (req.body.password) await db.run('UPDATE users SET password_hash=? WHERE id=?', [bcrypt.hashSync(String(req.body.password), 10), u.id]);
   audit(req, 'Изменён сотрудник', { login: u.login });
   res.json({ ok: true });
 });
 
-app.get('/api/audit', auth('owner'), (req, res) =>
-  res.json(db.prepare('SELECT * FROM audit ORDER BY id DESC LIMIT 300').all()));
+app.get('/api/audit', auth('owner'), async (req, res) =>
+  res.json(await db.all('SELECT * FROM audit ORDER BY id DESC LIMIT 300')));
 
 // --- Экспорт в Excel (CSV) ---
-app.get('/api/export.csv', auth('owner'), (req, res) => {
+app.get('/api/export.csv', auth('owner'), async (req, res) => {
   const s = getSettings();
-  const rows = db.prepare(CLIENT_SELECT + ' ORDER BY c.card_no').all().map(c => enrich(c, s));
+  const rows = (await db.all(CLIENT_SELECT + ' ORDER BY c.card_no')).map(c => enrich(c, s));
   const esc = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
   const head = ['№ карты', 'Фамилия', 'Имя', 'Телефон', 'Дата рождения', 'Статус', 'Визитов', 'Последний визит', 'Предпочтительное время',
     'Один/компания', 'Карта', 'Скидка %', 'Комментарий', 'Источник', 'Согласие на ПД', 'Согласие на рассылку', 'Создан'];
@@ -511,10 +454,13 @@ app.get('/api/export.csv', auth('owner'), (req, res) => {
 
 // --- Резервная копия базы ---
 app.get('/api/backup', auth('owner'), async (req, res) => {
-  const f = path.join(DATA_DIR, `backup-${Date.now()}.sqlite`);
-  db.prepare('VACUUM INTO ?').run(f);
+  // Полная копия всех таблиц в JSON (подходит и для PostgreSQL, и для SQLite)
+  const dump = { app: 'abramov-crm', created_at: nowLocal(), tables: {} };
+  for (const t of DB.TABLES) dump.tables[t] = t === 'meta' ? [] : await db.all(`SELECT * FROM ${t}`);
   audit(req, 'Резервная копия', null);
-  res.download(f, `abramov-crm-${localDate()}.sqlite`, () => fs.unlink(f, () => {}));
+  res.set('Content-Type', 'application/json; charset=utf-8');
+  res.set('Content-Disposition', `attachment; filename="abramov-crm-${localDate()}.json"`);
+  res.send(JSON.stringify(dump, null, 1));
 });
 
 // ---------- Публичная часть (QR) ----------
@@ -522,7 +468,7 @@ function publicBase(req) {
   const s = getSettings();
   return s.public_url || `${req.protocol}://${req.get('host')}`;
 }
-app.get('/api/public/info', (req, res) => {
+app.get('/api/public/info', async (req, res) => {
   const s = getSettings();
   res.json({
     club_name: s.club_name, reg_discount_percent: s.reg_discount_percent, reg_discount_mode: s.reg_discount_mode,
@@ -532,7 +478,7 @@ app.get('/api/public/info', (req, res) => {
 });
 const regLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: 15, standardHeaders: true, legacyHeaders: false,
   message: { error: 'Слишком много попыток, попробуйте позже' } });
-app.post('/api/public/register', regLimiter, (req, res) => {
+app.post('/api/public/register', regLimiter, async (req, res) => {
   const b = req.body || {};
   if (b.website) return res.json({ ok: true }); // ловушка для ботов
   if (b.consent !== true) return res.status(400).json({ error: 'Нужно согласие на обработку персональных данных' });
@@ -543,23 +489,27 @@ app.post('/api/public/register', regLimiter, (req, res) => {
   const s = getSettings();
   const src = ['bar', 'reception'].includes(b.src) ? b.src : 'qr';
   const consent = { consent_at: new Date().toLocaleString('sv-SE'), consent_ip: req.ip, consent_version: s.consent_version };
-  const existing = db.prepare('SELECT id FROM clients WHERE phone=?').get(d.phone);
-  if (existing) {
+  const c = await db.get('SELECT * FROM clients WHERE phone=?', [d.phone]);
+  if (c) {
     // Уже в базе: обновляем согласие и пустые поля, ничего не затираем
-    const c = db.prepare('SELECT * FROM clients WHERE id=?').get(existing.id);
-    db.prepare(`UPDATE clients SET consent_at=?, consent_ip=?, consent_version=?,
+    await db.run(`UPDATE clients SET consent_at=?, consent_ip=?, consent_version=?,
       birth_date=COALESCE(birth_date, ?), preferred_time=CASE WHEN preferred_time='' THEN ? ELSE preferred_time END,
-      play_mode=CASE WHEN play_mode='' THEN ? ELSE play_mode END, ads_consent=?, updated_at=datetime('now','localtime') WHERE id=?`)
-      .run(consent.consent_at, consent.consent_ip, consent.consent_version, d.birth_date, d.preferred_time, d.play_mode, d.ads_consent, c.id);
+      play_mode=CASE WHEN play_mode='' THEN ? ELSE play_mode END, ads_consent=?, updated_at=? WHERE id=?`,
+      [consent.consent_at, consent.consent_ip, consent.consent_version, d.birth_date, d.preferred_time, d.play_mode, d.ads_consent, nowLocal(), c.id]);
     audit(req, 'Повторная регистрация по QR', { id: c.id });
     return res.json({ ok: true, existing: true, first_name: c.first_name, card: cardStr(c.card_no) });
   }
   const all = { ...d, ...consent, source: src };
-  db.transaction(() => {
-    all.card_no = nextCardNo();
-    const cols = Object.keys(all);
-    db.prepare(`INSERT INTO clients(${cols.join(',')}) VALUES(${cols.map(() => '?').join(',')})`).run(...cols.map(k => all[k]));
-  })();
+  try {
+    await db.tx(async q => {
+      all.card_no = await nextCardNo(q);
+      const cols = Object.keys(all);
+      await q.run(`INSERT INTO clients(${cols.join(',')}) VALUES(${cols.map(() => '?').join(',')})`, cols.map(k => all[k]));
+    });
+  } catch (e) { // одновременная регистрация с тем же телефоном
+    if (await db.get('SELECT id FROM clients WHERE phone=?', [d.phone])) return res.json({ ok: true, existing: true, first_name: d.first_name });
+    throw e;
+  }
   audit(req, 'Регистрация по QR', { src });
   res.json({ ok: true, existing: false, first_name: d.first_name, card: cardStr(all.card_no), discount: s.reg_discount_percent, mode: s.reg_discount_mode });
 });
@@ -579,4 +529,12 @@ app.get('/r', (req, res) => res.sendFile(path.join(__dirname, 'public', 'registe
 app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'] }));
 app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 
+app.use((err, req, res, next) => {
+  console.error('[ошибка]', req.method, req.path, err.message);
+  res.status(err.status || 500).json({ error: err.status ? err.message : 'Ошибка сервера, попробуйте ещё раз' });
+});
+
 app.listen(PORT, () => console.log(`CRM «Абрамов» запущена: http://localhost:${PORT}`));
+}
+
+main().catch(e => { console.error('Не удалось запустить CRM:', e.message); process.exit(1); });
