@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0b0d">
+<title>Регистрация · Бильярдный клуб «Абрамов»</title>
+<link rel="stylesheet" href="/style.css">
+<style>
+  html,body{height:auto;min-height:100%}
+  body{background:#0b0b0d radial-gradient(ellipse at top,#1d1810 0%,#0b0b0d 520px) no-repeat}
+  .wrap{max-width:460px;margin:0 auto;padding:34px 20px 50px}
+  .hero{text-align:center;margin-bottom:26px}
+  .hero .mark{font-family:var(--serif);font-size:40px;letter-spacing:.24em;color:var(--gold);padding-left:.24em}
+  .hero .sub{font-size:10px;letter-spacing:.42em;color:var(--muted);margin-top:4px}
+  .offer{font-family:var(--serif);font-size:26px;line-height:1.2;margin:24px 0 6px}
+  .offer b{color:var(--gold);font-weight:600}
+  input,select{font-size:16px;padding:12px 13px}
+  .chip{padding:8px 13px;font-size:14px}
+  .seg{display:flex}.seg button{flex:1;padding:11px}
+  .check{display:flex;gap:12px;align-items:flex-start;margin:14px 0;cursor:pointer;font-size:13px;line-height:1.45}
+  .check input{width:22px;height:22px;flex:none;accent-color:#d4af6a;margin-top:1px}
+  details{font-size:12px;color:var(--muted);background:#0f0f12;border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-top:4px}
+  details summary{cursor:pointer;color:var(--gold)}
+  details p{margin:8px 0}
+  .submit{width:100%;padding:15px;font-size:16px;margin-top:8px}
+  .done{text-align:center;padding:30px 10px}
+  .done .big{font-family:var(--serif);font-size:72px;color:var(--gold);line-height:1}
+  .err{color:var(--red);font-size:13px;margin-top:10px;min-height:18px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hero">
+    <div class="mark">АБРАМОВ</div><div class="sub">БИЛЬЯРДНЫЙ КЛУБ</div>
+    <div class="offer">Зарегистрируйтесь и получите <b id="pct">скидку</b></div>
+    <div class="muted small" id="mode"></div>
+  </div>
+
+  <form id="f" class="card" novalidate>
+    <div class="row">
+      <div class="field"><label class="f">Фамилия</label><input name="last_name" autocomplete="family-name" required></div>
+      <div class="field"><label class="f">Имя</label><input name="first_name" autocomplete="given-name" required></div>
+    </div>
+    <div class="field"><label class="f">Номер телефона</label><input name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+7 (___) ___-__-__" required></div>
+    <div class="field"><label class="f">Дата рождения <span style="text-transform:none">— по желанию, для подарка ко дню рождения</span></label><input name="birth_date" type="date"></div>
+    <div class="field"><label class="f">Когда вам удобнее приходить</label>
+      <div class="chips" id="times"></div></div>
+    <div class="field"><label class="f">Обычно играете</label>
+      <div class="seg" id="play"><button type="button" data-v="solo">Один</button><button type="button" data-v="company">С компанией</button></div></div>
+    <input name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true">
+
+    <label class="check"><input type="checkbox" id="consent"><span>Я даю согласие на обработку моих персональных данных на условиях, указанных ниже *</span></label>
+    <details><summary>Текст согласия</summary><div id="consentText"></div></details>
+    <label class="check"><input type="checkbox" id="ads"><span>Хочу получать сообщения об акциях и турнирах клуба (необязательно)</span></label>
+
+    <button class="btn gold submit" id="btn">Получить скидку</button>
+    <div class="err" id="err"></div>
+  </form>
+</div>
+
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const src = new URLSearchParams(location.search).get('src') || 'qr';
+let INFO;
+
+fetch('/api/public/info').then(r => r.json()).then(i => {
+  INFO = i;
+  $('#pct').textContent = `скидку ${i.reg_discount_percent}%`;
+  $('#mode').textContent = i.reg_discount_mode === 'first' ? 'на первый визит · дальше — накопительная карта постоянного гостя' : 'и накопительную карту постоянного гостя';
+  $('#times').innerHTML = i.time_options.map(t => `<span class="chip" data-v="${t}">${t}</span>`).join('');
+  document.querySelectorAll('#times .chip').forEach(c => c.onclick = () => c.classList.toggle('on'));
+  const op = i.operator_name ? `${esc(i.operator_name)}${i.operator_inn ? ', ИНН ' + esc(i.operator_inn) : ''}${i.operator_address ? ', адрес: ' + esc(i.operator_address) : ''}` : '[реквизиты оператора будут указаны клубом]';
+  $('#consentText').innerHTML = `
+    <p>В соответствии с Федеральным законом от 27.07.2006 № 152-ФЗ «О персональных данных» я свободно, своей волей и в своём интересе даю согласие оператору — ${op} (${esc(i.club_name)}) — на обработку моих персональных данных: фамилия, имя, номер телефона, дата рождения (если указана), сведения о посещениях клуба и предпочтениях.</p>
+    <p><b>Цели:</b> учёт гостей клуба, предоставление скидок и участие в программе лояльности, связь со мной по вопросам посещения клуба и бронирования.</p>
+    <p><b>Действия:</b> сбор, запись, систематизация, накопление, хранение (на серверах в РФ), уточнение, использование, удаление и уничтожение, с использованием средств автоматизации и без них. Данные не передаются третьим лицам, кроме случаев, предусмотренных законом.</p>
+    <p>Согласие действует до достижения целей обработки или до его отзыва. Отозвать согласие можно, обратившись к администратору клуба${i.operator_contact ? ' или по контакту ' + esc(i.operator_contact) : ''}; в этом случае мои данные будут удалены.</p>
+    <p>Согласие на получение сообщений об акциях даётся отдельно и не является обязательным для участия в программе лояльности.</p>
+    <p class="small">Версия согласия: ${esc(i.consent_version)}</p>`;
+});
+
+document.querySelectorAll('#play button').forEach(b => b.onclick = () => {
+  const on = !b.classList.contains('on');
+  document.querySelectorAll('#play button').forEach(x => x.classList.remove('on'));
+  if (on) b.classList.add('on');
+});
+
+const ph = document.querySelector('[name=phone]');
+ph.addEventListener('input', () => {
+  let d = ph.value.replace(/\D/g, ''); if (d[0] === '8') d = '7' + d.slice(1); if (d && d[0] !== '7') d = '7' + d; d = d.slice(0, 11);
+  let s = d ? '+7' : ''; if (d.length > 1) s += ' (' + d.slice(1, 4); if (d.length >= 4) s += ') ' + d.slice(4, 7);
+  if (d.length >= 7) s += '-' + d.slice(7, 9); if (d.length >= 9) s += '-' + d.slice(9, 11); ph.value = s;
+});
+
+$('#f').onsubmit = async e => {
+  e.preventDefault();
+  const f = e.target, err = $('#err'); err.textContent = '';
+  if (!f.last_name.value.trim() || !f.first_name.value.trim()) return err.textContent = 'Укажите фамилию и имя';
+  if (ph.value.replace(/\D/g, '').length !== 11) return err.textContent = 'Проверьте номер телефона';
+  if (!$('#consent').checked) return err.textContent = 'Для регистрации нужно согласие на обработку данных';
+  const body = {
+    last_name: f.last_name.value, first_name: f.first_name.value, phone: ph.value, birth_date: f.birth_date.value || null,
+    preferred_time: [...document.querySelectorAll('#times .chip.on')].map(c => c.dataset.v),
+    play_mode: document.querySelector('#play button.on')?.dataset.v || '',
+    consent: true, ads_consent: $('#ads').checked, website: f.website.value, src,
+  };
+  $('#btn').disabled = true;
+  try {
+    const r = await fetch('/api/public/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'Ошибка');
+    f.outerHTML = d.existing
+      ? `<div class="card done"><div class="offer" style="margin-top:0">${esc(d.first_name)}, вы уже наш гость!</div>
+         <div class="muted small" style="margin-top:14px">Ваш номер карты</div><div class="big">${esc(d.card)}</div>
+         <p class="muted">Назовите этот номер администратору — скидка по вашей карте будет применена.</p></div>`
+      : `<div class="card done"><div class="offer" style="margin-top:0">Спасибо, ${esc(d.first_name)}!</div>
+         <div class="muted small" style="margin-top:14px">Ваш постоянный номер карты</div>
+         <div class="big">${esc(d.card)}</div>
+         <p style="font-size:15px">Скидка <b style="color:var(--gold)">${d.discount}%</b>${d.mode === 'first' ? ' на этот визит' : ''}</p>
+         <p class="muted">Назовите номер карты администратору. Сохраните скриншот этого экрана, чтобы не забыть номер.</p>
+         <p class="small muted">Чем чаще вы у нас играете, тем выше скидка по карте постоянного гостя.</p></div>`;
+  } catch (ex) { err.textContent = ex.message; $('#btn').disabled = false; }
+};
+</script>
+</body>
+</html>

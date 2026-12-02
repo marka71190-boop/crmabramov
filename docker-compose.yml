@@ -1,0 +1,10 @@
+services:
+  crm:
+    build: .
+    restart: always
+    ports:
+      - "3000:3000"
+    environment:
+      - COOKIE_SECURE=1
+    volumes:
+      - ./data:/app/data
