@@ -17,7 +17,11 @@ function toPg(sql) { let i = 0; return sql.replace(/\?/g, () => '$' + (++i)); }
 function pgConfig(url) {
   let conn, mode;
   if (url) {
-    const u = new URL(url);
+    // Если вставили команду целиком (psql 'postgresql://…'), берём из неё только адрес
+    const m = String(url).match(/postgres(?:ql)?:\/\/[^\s'"]+/);
+    if (!m) throw new Error('Переменная DATABASE_URL заполнена неверно: нужна строка вида postgresql://gen_user:ПАРОЛЬ@хост:5432/default_db');
+    let u;
+    try { u = new URL(m[0]); } catch { throw new Error('DATABASE_URL не читается — проще удалить её и задать отдельные переменные PGHOST, PGUSER, PGPASSWORD (см. README).'); }
     mode = u.searchParams.get('sslmode') || 'require';
     // параметры SSL задаём сами, чтобы драйвер не искал файлы сертификата
     ['sslmode', 'sslrootcert', 'sslcert', 'sslkey'].forEach(k => u.searchParams.delete(k));
@@ -26,7 +30,16 @@ function pgConfig(url) {
     // Отдельные переменные — пароль можно вставлять как есть, без кодирования спецсимволов
     const e = process.env;
     mode = e.PGSSLMODE || 'require';
-    conn = { host: e.PGHOST, port: Number(e.PGPORT) || 5432, user: e.PGUSER, password: e.PGPASSWORD, database: e.PGDATABASE || 'default_db' };
+    // Частая ошибка: в PGHOST вставлена целая строка из инструкции Timeweb («psql …», «export …», адрес с портом)
+    const host = String(e.PGHOST || '').trim();
+    if (!/^[a-z0-9.-]+$/i.test(host))
+      throw new Error('Переменная PGHOST заполнена неверно: в ней должен быть только адрес базы, ' +
+        'например xxxxxxxx.twc1.net — без «psql», «export», «postgresql://», пробелов и порта.');
+    for (const k of ['PGUSER', 'PGPASSWORD'])
+      if (!e[k]) throw new Error(`Не задана переменная ${k} для подключения к базе PostgreSQL.`);
+    if (e.PGSSLMODE && !['disable', 'require', 'verify-ca', 'verify-full', 'prefer'].includes(e.PGSSLMODE))
+      throw new Error('Переменная PGSSLMODE: укажите просто verify-full (без «export» и других слов).');
+    conn = { host, port: Number(e.PGPORT) || 5432, user: e.PGUSER, password: e.PGPASSWORD, database: e.PGDATABASE || 'default_db' };
   }
   let ssl = false;
   if (mode !== 'disable') {
@@ -251,7 +264,7 @@ async function open(dataDir) {
   const db = usePg ? await openPg(url) : await openSqlite(sqliteFile);
   await migrate(db);
   if (usePg) { await importFromSqlite(db, sqliteFile); await migrate(db); }
-  console.log(`[db] База: ${usePg ? 'PostgreSQL (' + (url ? new URL(url).hostname : process.env.PGHOST) + ')' : 'SQLite ' + sqliteFile}`);
+  console.log(`[db] База: ${usePg ? 'PostgreSQL (' + (url ? (String(url).match(/@([^:/\s]+)/) || [])[1] : process.env.PGHOST) + ')' : 'SQLite ' + sqliteFile}`);
   return db;
 }
 
