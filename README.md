@@ -91,4 +91,4 @@ cd /opt/abramov-crm && docker compose up -d --build
 База в папке `data/` при этом сохраняется.
 
 ## Запуск локально (для проверки)
-Нужен Node.js 20+: `npm install && npm start` → http://localhost:3000
+Нужен Node.js 22.13 или новее: `npm install && npm start` → http://localhost:3000

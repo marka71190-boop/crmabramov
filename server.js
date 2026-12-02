@@ -7,7 +7,7 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const express = require('express');
-const Database = require('better-sqlite3');
+const { DatabaseSync } = require('node:sqlite'); // встроенная в Node.js база, без внешних модулей
 const bcrypt = require('bcryptjs');
 const QRCode = require('qrcode');
 const cookieSession = require('cookie-session');
@@ -26,9 +26,13 @@ if (!SESSION_SECRET) {
 }
 
 // ---------- База данных ----------
-const db = new Database(path.join(DATA_DIR, 'crm.sqlite'));
-db.pragma('journal_mode = WAL');
-db.pragma('foreign_keys = ON');
+const db = new DatabaseSync(path.join(DATA_DIR, 'crm.sqlite'));
+db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+// Транзакция: всё или ничего
+db.transaction = fn => () => {
+  db.exec('BEGIN IMMEDIATE');
+  try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; }
+};
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS users (
@@ -508,7 +512,7 @@ app.get('/api/export.csv', auth('owner'), (req, res) => {
 // --- Резервная копия базы ---
 app.get('/api/backup', auth('owner'), async (req, res) => {
   const f = path.join(DATA_DIR, `backup-${Date.now()}.sqlite`);
-  await db.backup(f);
+  db.prepare('VACUUM INTO ?').run(f);
   audit(req, 'Резервная копия', null);
   res.download(f, `abramov-crm-${localDate()}.sqlite`, () => fs.unlink(f, () => {}));
 });

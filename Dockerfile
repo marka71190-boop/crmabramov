@@ -1,11 +1,11 @@
 FROM node:22-alpine
-RUN apk add --no-cache tzdata python3 make g++
 ENV TZ=Europe/Moscow NODE_ENV=production PORT=3000 DATA_DIR=/app/data
+RUN apk add --no-cache tzdata
 WORKDIR /app
 COPY package*.json ./
-RUN npm ci --omit=dev && apk del python3 make g++
+RUN npm ci --omit=dev
 COPY server.js ./
 COPY public ./public
 VOLUME ["/app/data"]
 EXPOSE 3000
-CMD ["node", "server.js"]
+CMD ["node", "--disable-warning=ExperimentalWarning", "server.js"]
