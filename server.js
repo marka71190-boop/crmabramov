@@ -96,7 +96,10 @@ function audit(req, action, details) {
 }
 
 // Расчёт статуса и скидки клиента
+const LK_SECRET_FIELDS = ['lk_password_hash', 'lk_code_hash', 'lk_code_expires', 'lk_code_tries'];
 function enrich(c, s = getSettings()) {
+  c = { ...c, has_cabinet: !!c.lk_password_hash };
+  for (const k of LK_SECRET_FIELDS) delete c[k];
   const visits = c.visit_count || 0;
   const tiers = [...(s.tiers || [])].sort((a, b) => a.visits - b.visits);
   let tier = null, next = null;
@@ -143,10 +146,17 @@ const app = express();
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
 app.use(express.json({ limit: '200kb' }));
-app.use(cookieSession({
+// Две независимые сессии: сотрудники (CRM) и гости (личный кабинет, публичные формы)
+const staffSession = cookieSession({
   name: 'abr_sess', secret: SESSION_SECRET, httpOnly: true, sameSite: 'lax',
   secure: process.env.COOKIE_SECURE === '1', maxAge: 12 * 60 * 60 * 1000,
-}));
+});
+const guestSession = cookieSession({
+  name: 'abr_guest', secret: SESSION_SECRET + ':guest', httpOnly: true, sameSite: 'lax',
+  secure: process.env.COOKIE_SECURE === '1', maxAge: 30 * 24 * 60 * 60 * 1000,
+});
+app.use((req, res, next) =>
+  (req.path.startsWith('/api/me') || req.path.startsWith('/api/public/') ? guestSession : staffSession)(req, res, next));
 app.use(async (req, res, next) => {
   res.set('X-Content-Type-Options', 'nosniff');
   res.set('Referrer-Policy', 'same-origin');
@@ -486,6 +496,8 @@ app.post('/api/public/register', regLimiter, async (req, res) => {
   try { d = readClientBody({ last_name: b.last_name, first_name: b.first_name, phone: b.phone, birth_date: b.birth_date || null,
     preferred_time: b.preferred_time, play_mode: b.play_mode || '' }); d.ads_consent = b.ads_consent === true ? 1 : 0; }
   catch (e) { return res.status(400).json({ error: e.message }); }
+  const lkPw = b.lk_password ? String(b.lk_password) : '';
+  if (lkPw && (lkPw.length < 6 || lkPw.length > 100)) return res.status(400).json({ error: 'Пароль для личного кабинета — от 6 символов' });
   const s = getSettings();
   const src = ['bar', 'reception'].includes(b.src) ? b.src : 'qr';
   const consent = { consent_at: new Date().toLocaleString('sv-SE'), consent_ip: req.ip, consent_version: s.consent_version };
@@ -497,21 +509,149 @@ app.post('/api/public/register', regLimiter, async (req, res) => {
       play_mode=CASE WHEN play_mode='' THEN ? ELSE play_mode END, ads_consent=?, updated_at=? WHERE id=?`,
       [consent.consent_at, consent.consent_ip, consent.consent_version, d.birth_date, d.preferred_time, d.play_mode, d.ads_consent, nowLocal(), c.id]);
     audit(req, 'Повторная регистрация по QR', { id: c.id });
-    return res.json({ ok: true, existing: true, first_name: c.first_name, card: cardStr(c.card_no) });
+    // Пароль от кабинета по чужому телефону не задаём — только через код от администратора
+    return res.json({ ok: true, existing: true, first_name: c.first_name, card: cardStr(c.card_no), has_cabinet: !!c.lk_password_hash });
   }
   const all = { ...d, ...consent, source: src };
+  if (lkPw) all.lk_password_hash = bcrypt.hashSync(lkPw, 10);
   try {
     await db.tx(async q => {
       all.card_no = await nextCardNo(q);
       const cols = Object.keys(all);
-      await q.run(`INSERT INTO clients(${cols.join(',')}) VALUES(${cols.map(() => '?').join(',')})`, cols.map(k => all[k]));
+      all.id = (await q.get(`INSERT INTO clients(${cols.join(',')}) VALUES(${cols.map(() => '?').join(',')}) RETURNING id`, cols.map(k => all[k]))).id;
     });
   } catch (e) { // одновременная регистрация с тем же телефоном
     if (await db.get('SELECT id FROM clients WHERE phone=?', [d.phone])) return res.json({ ok: true, existing: true, first_name: d.first_name });
     throw e;
   }
   audit(req, 'Регистрация по QR', { src });
-  res.json({ ok: true, existing: false, first_name: d.first_name, card: cardStr(all.card_no), discount: s.reg_discount_percent, mode: s.reg_discount_mode });
+  if (lkPw) guestLogin(req, all, all.lk_password_hash);
+  res.json({ ok: true, existing: false, cabinet: !!lkPw, first_name: d.first_name, card: cardStr(all.card_no), discount: s.reg_discount_percent, mode: s.reg_discount_mode });
+});
+
+// ---------- Личный кабинет гостя ----------
+const LK_CODE_TTL_H = 24;
+const hashCode = code => crypto.createHash('sha256').update(SESSION_SECRET + ':' + code).digest('hex');
+const DUMMY_HASH = bcrypt.hashSync('dummy-password', 10);
+const guestLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 15, standardHeaders: true, legacyHeaders: false,
+  message: { error: 'Слишком много попыток, попробуйте через 15 минут' } });
+const guestAudit = (req, c, action, details) =>
+  db.run('INSERT INTO audit("user", action, details) VALUES(?,?,?)',
+    [`гость №${cardStr(c.card_no)}`, action, details ? JSON.stringify(details) : null]).catch(e => console.error('[audit]', e.message));
+
+// Сотрудник выдаёт гостю одноразовый код для первого входа / восстановления пароля
+app.post('/api/clients/:id/cabinet-code', auth(), async (req, res) => {
+  const c = await db.get('SELECT id, card_no, consent_at FROM clients WHERE id=?', [toId(req.params.id)]);
+  if (!c) return res.status(404).json({ error: 'Не найден' });
+  if (!c.consent_at) return res.status(400).json({ error: 'Сначала нужно согласие клиента на обработку ПД' });
+  const code = String(crypto.randomInt(0, 1e6)).padStart(6, '0');
+  const expires = new Date(Date.now() + LK_CODE_TTL_H * 3600e3).toLocaleString('sv-SE');
+  await db.run('UPDATE clients SET lk_code_hash=?, lk_code_expires=?, lk_code_tries=0 WHERE id=?', [hashCode(code), expires, c.id]);
+  audit(req, 'Выдан код входа в личный кабинет', { id: c.id });
+  res.json({ code, expires, url: publicBase(req) + '/lk' });
+});
+// Закрыть доступ в кабинет (сбросить пароль)
+app.delete('/api/clients/:id/cabinet', auth(), async (req, res) => {
+  const r = await db.run('UPDATE clients SET lk_password_hash=NULL, lk_code_hash=NULL, lk_code_expires=NULL WHERE id=?', [toId(req.params.id)]);
+  if (!r.changes) return res.status(404).json({ error: 'Не найден' });
+  audit(req, 'Сброшен доступ в личный кабинет', { id: +req.params.id });
+  res.json({ ok: true });
+});
+
+function guestAuth() {
+  return async (req, res, next) => {
+    const g = req.session?.guest;
+    if (!g) return res.status(401).json({ error: 'Нужно войти' });
+    const c = await db.get(CLIENT_SELECT + ' WHERE c.id=?', [g.id]);
+    if (!c || !c.lk_password_hash || g.pw !== c.lk_password_hash.slice(-12)) {
+      req.session = null; return res.status(401).json({ error: 'Нужно войти' });
+    }
+    req.client = c;
+    next();
+  };
+}
+// В сессию кладём «отпечаток» пароля: после смены/сброса пароля старые сессии перестают работать
+const guestLogin = (req, c, hash) => { req.session.guest = { id: c.id, pw: hash.slice(-12) }; };
+
+app.post('/api/me/login', guestLimiter, async (req, res) => {
+  const phone = normPhone(req.body.phone);
+  const c = phone ? await db.get('SELECT id, card_no, lk_password_hash FROM clients WHERE phone=?', [phone]) : null;
+  const ok = bcrypt.compareSync(String(req.body.password || ''), c?.lk_password_hash || DUMMY_HASH);
+  if (!c || !c.lk_password_hash || !ok) return res.status(401).json({ error: 'Неверный телефон или пароль' });
+  guestLogin(req, c, c.lk_password_hash);
+  await db.run('UPDATE clients SET lk_last_login=? WHERE id=?', [nowLocal(), c.id]);
+  res.json({ ok: true });
+});
+app.post('/api/me/activate', guestLimiter, async (req, res) => {
+  const phone = normPhone(req.body.phone), code = String(req.body.code || '').replace(/\D/g, ''), pw = String(req.body.password || '');
+  if (pw.length < 6 || pw.length > 100) return res.status(400).json({ error: 'Пароль — от 6 символов' });
+  const c = phone ? await db.get('SELECT id, card_no, lk_code_hash, lk_code_expires, lk_code_tries FROM clients WHERE phone=?', [phone]) : null;
+  const bad = () => res.status(400).json({ error: 'Неверный или устаревший код. Попросите у администратора новый.' });
+  if (!c || !c.lk_code_hash || code.length !== 6) return bad();
+  if (c.lk_code_expires < nowLocal() || c.lk_code_tries >= 5) {
+    await db.run('UPDATE clients SET lk_code_hash=NULL WHERE id=?', [c.id]); return bad();
+  }
+  const a = Buffer.from(hashCode(code)), b = Buffer.from(c.lk_code_hash);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    await db.run('UPDATE clients SET lk_code_tries=lk_code_tries+1 WHERE id=?', [c.id]); return bad();
+  }
+  const hash = bcrypt.hashSync(pw, 10);
+  await db.run('UPDATE clients SET lk_password_hash=?, lk_code_hash=NULL, lk_code_expires=NULL, lk_code_tries=0, lk_last_login=? WHERE id=?',
+    [hash, nowLocal(), c.id]);
+  guestLogin(req, c, hash);
+  guestAudit(req, c, 'Личный кабинет: пароль установлен', null);
+  res.json({ ok: true });
+});
+app.post('/api/me/logout', (req, res) => { req.session = null; res.json({ ok: true }); });
+
+app.get('/api/me', guestAuth(), async (req, res) => {
+  const s = getSettings();
+  const c = enrich(req.client, s);
+  const visits = await db.all('SELECT visit_date, company_size, discount_percent FROM visits WHERE client_id=? ORDER BY visit_date DESC, id DESC', [c.id]);
+  res.json({
+    card: c.card, last_name: c.last_name, first_name: c.first_name, phone: c.phone, birth_date: c.birth_date,
+    preferred_time: c.preferred_time, play_mode: c.play_mode, ads_consent: !!c.ads_consent, consent_at: c.consent_at,
+    created_at: c.created_at, visit_count: c.visit_count, last_visit: c.last_visit, is_regular: c.is_regular,
+    tier_name: c.tier_name, tier_percent: c.tier_percent, next_tier: c.next_tier,
+    discount_percent: c.discount_percent, discount_reason: c.discount_reason, visits,
+    club: { name: s.club_name, contact: s.operator_contact, time_options: TIME_OPTIONS,
+      tiers: [...(s.tiers || [])].sort((a, b) => a.visits - b.visits), reg_discount_percent: s.reg_discount_percent,
+      reg_discount_mode: s.reg_discount_mode },
+  });
+});
+app.put('/api/me', guestAuth(), async (req, res) => {
+  const b = req.body || {}, c = req.client;
+  let d;
+  try {
+    // Телефон — это логин, его меняет только администратор
+    const allowed = {};
+    for (const k of ['last_name', 'first_name', 'birth_date', 'preferred_time', 'play_mode']) if (k in b) allowed[k] = b[k];
+    d = readClientBody(allowed, true);
+  } catch (e) { return res.status(400).json({ error: e.message }); }
+  if ('ads_consent' in b) d.ads_consent = b.ads_consent === true ? 1 : 0;
+  const cols = Object.keys(d);
+  if (cols.length) await db.run(`UPDATE clients SET ${cols.map(k => k + '=?').join(',')}, updated_at=? WHERE id=?`, [...cols.map(k => d[k]), nowLocal(), c.id]);
+  guestAudit(req, c, 'Личный кабинет: изменён профиль', { fields: cols });
+  res.json({ ok: true });
+});
+app.post('/api/me/password', guestAuth(), guestLimiter, async (req, res) => {
+  const c = req.client, pw = String(req.body.new_password || '');
+  if (!bcrypt.compareSync(String(req.body.old_password || ''), c.lk_password_hash)) return res.status(400).json({ error: 'Текущий пароль указан неверно' });
+  if (pw.length < 6 || pw.length > 100) return res.status(400).json({ error: 'Новый пароль — от 6 символов' });
+  const hash = bcrypt.hashSync(pw, 10);
+  await db.run('UPDATE clients SET lk_password_hash=? WHERE id=?', [hash, c.id]);
+  guestLogin(req, c, hash);
+  guestAudit(req, c, 'Личный кабинет: смена пароля', null);
+  res.json({ ok: true });
+});
+// Отзыв согласия на обработку ПД (152-ФЗ, ст. 9) — данные удаляются
+app.post('/api/me/delete', guestAuth(), guestLimiter, async (req, res) => {
+  const c = req.client;
+  if (!bcrypt.compareSync(String(req.body.password || ''), c.lk_password_hash)) return res.status(400).json({ error: 'Пароль указан неверно' });
+  await db.run('DELETE FROM clients WHERE id=?', [c.id]);
+  guestAudit(req, c, 'Личный кабинет: отзыв согласия, данные удалены', { id: c.id });
+  req.session = null;
+  res.json({ ok: true });
 });
 
 app.get('/api/qr.svg', auth(), async (req, res) => {
@@ -525,6 +665,8 @@ app.get('/api/qr-url', auth(), (req, res) => res.json({ base: publicBase(req) })
 
 // Короткий адрес для QR
 app.get('/r', (req, res) => res.sendFile(path.join(__dirname, 'public', 'register.html')));
+// Личный кабинет гостя
+app.get('/lk', (req, res) => res.sendFile(path.join(__dirname, 'public', 'lk.html')));
 
 app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'] }));
 app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));

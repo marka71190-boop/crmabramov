@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0b0d">
+<title>Личный кабинет · Бильярдный клуб «Абрамов»</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%23111'/><circle cx='16' cy='16' r='7' fill='%23d4af6a'/><text x='16' y='19.5' font-size='9' text-anchor='middle' fill='%23111' font-family='Georgia'>A</text></svg>">
+<link rel="stylesheet" href="/style.css">
+<style>
+  html,body{height:auto;min-height:100%}
+  body{background:#0b0b0d radial-gradient(ellipse at top,#1d1810 0%,#0b0b0d 520px) no-repeat}
+  .wrap{max-width:520px;margin:0 auto;padding:30px 16px 60px}
+  .hero{text-align:center;margin-bottom:22px}
+  .hero .mark{font-family:var(--serif);font-size:36px;letter-spacing:.24em;color:var(--gold);padding-left:.24em}
+  .hero .sub{font-size:10px;letter-spacing:.42em;color:var(--muted);margin-top:4px}
+  .title{font-family:var(--serif);font-size:24px;margin:20px 0 4px}
+  input,select{font-size:16px;padding:12px 13px}
+  .chip{padding:8px 13px;font-size:14px}
+  .seg{display:flex}.seg button{flex:1;padding:11px}
+  .submit{width:100%;padding:14px;font-size:16px;margin-top:6px}
+  .err{color:var(--red);font-size:13px;margin-top:10px;min-height:18px}
+  .tabs{display:flex;gap:6px;margin-bottom:14px}
+  .tabs .chip{flex:1;text-align:center;display:flex;align-items:center;justify-content:center}
+  .linkbtn{background:none;border:0;color:var(--gold);cursor:pointer;padding:0;text-decoration:underline;font-size:13px}
+
+  /* клубная карта */
+  .clubcard{position:relative;border-radius:16px;padding:20px 22px;aspect-ratio:1.586;max-height:300px;overflow:hidden;
+    background:linear-gradient(135deg,#2a2214 0%,#15120c 55%,#0d0c0a 100%);border:1px solid rgba(212,175,106,.45);
+    box-shadow:0 18px 40px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.06);display:flex;flex-direction:column}
+  .clubcard:before{content:"";position:absolute;right:-70px;top:-70px;width:220px;height:220px;border-radius:50%;
+    background:radial-gradient(circle at 35% 35%,#f1d9a4,#b8924a 45%,#5c4620 75%,transparent 76%);opacity:.22}
+  .clubcard .top{display:flex;justify-content:space-between;align-items:flex-start;margin:0}
+  .clubcard .brandm{font-family:var(--serif);font-size:20px;letter-spacing:.22em;color:var(--gold)}
+  .clubcard .tier{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--gold);border:1px solid rgba(212,175,106,.5);border-radius:999px;padding:3px 10px;position:relative}
+  .clubcard .no{font-family:var(--serif);font-size:clamp(40px,12vw,56px);letter-spacing:.14em;color:#f3e6c8;margin-top:auto;line-height:1;font-variant-numeric:tabular-nums}
+  .clubcard .who{display:flex;justify-content:space-between;align-items:flex-end;margin-top:10px;font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:#c9bda3}
+  .clubcard .pct{font-family:var(--serif);font-size:30px;color:var(--gold);letter-spacing:0;line-height:1;text-transform:none}
+
+  .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:16px 0}
+  .stats .card{padding:12px;text-align:center}
+  .stats .v{font-family:var(--serif);font-size:28px;color:var(--gold);line-height:1.1}
+  .stats .l{font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-top:2px}
+  .progress{height:8px;background:#0f0f12;border:1px solid var(--line2);border-radius:999px;overflow:hidden;margin:10px 0 6px}
+  .progress i{display:block;height:100%;background:linear-gradient(90deg,var(--gold2),var(--gold));border-radius:999px}
+  .tierlist .t{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
+  .tierlist .t:last-child{border-bottom:0}
+  .tierlist .t .p{font-family:var(--serif);font-size:22px;color:var(--gold);width:54px}
+  .tierlist .t.done{opacity:.55}
+  .tierlist .t.cur{background:var(--goldbg);margin:0 -12px;padding:10px 12px;border-radius:8px;border-bottom-color:transparent}
+  .hist{width:100%}
+  .hist td,.hist th{padding:9px 6px}
+  .hist tbody tr{cursor:default}
+  .sect{margin-top:16px}
+  .sect>summary{list-style:none;cursor:pointer;display:flex;justify-content:space-between;align-items:center}
+  .sect>summary::-webkit-details-marker{display:none}
+  .sect>summary:after{content:"›";color:var(--muted);font-size:22px;transition:.15s}
+  .sect[open]>summary:after{transform:rotate(90deg)}
+  .sect>summary h3{font-size:18px}
+  .sect .inner{margin-top:14px}
+  .check{display:flex;gap:12px;align-items:flex-start;cursor:pointer;font-size:14px;line-height:1.45;margin:6px 0 14px}
+  .check input{width:22px;height:22px;flex:none;accent-color:#d4af6a;margin-top:1px}
+  .foot{display:flex;justify-content:space-between;margin-top:22px;font-size:13px}
+  @media (max-width:420px){.row{grid-template-columns:1fr}.stats .v{font-size:24px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hero"><div class="mark">АБРАМОВ</div><div class="sub">БИЛЬЯРДНЫЙ КЛУБ</div></div>
+  <div id="app"><p class="muted" style="text-align:center">Загрузка…</p></div>
+</div>
+
+<script>
+'use strict';
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const app = $('#app');
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmtDate = d => d ? d.slice(0, 10).split('-').reverse().join('.') : '—';
+const fmtPhone = p => p && p.length === 11 ? `+7 (${p.slice(1, 4)}) ${p.slice(4, 7)}-${p.slice(7, 9)}-${p.slice(9)}` : (p || '');
+const plural = (n, a, b, c) => { n = Math.abs(n) % 100; const m = n % 10; return n > 10 && n < 20 ? c : m > 1 && m < 5 ? b : m === 1 ? a : c; };
+
+async function api(url, opts = {}) {
+  const o = { ...opts, headers: { 'Content-Type': 'application/json' } };
+  if (o.body) o.body = JSON.stringify(o.body);
+  const r = await fetch(url, o);
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(d.error || 'Ошибка, попробуйте ещё раз'), { status: r.status });
+  return d;
+}
+function toast(msg, err) {
+  const t = document.createElement('div'); t.className = 'toast' + (err ? ' err' : ''); t.textContent = msg;
+  document.body.appendChild(t); setTimeout(() => t.remove(), 2800);
+}
+function phoneMask(inp) {
+  inp.addEventListener('input', () => {
+    let d = inp.value.replace(/\D/g, ''); if (d[0] === '8') d = '7' + d.slice(1); if (d && d[0] !== '7') d = '7' + d; d = d.slice(0, 11);
+    let s = d ? '+7' : ''; if (d.length > 1) s += ' (' + d.slice(1, 4); if (d.length >= 4) s += ') ' + d.slice(4, 7);
+    if (d.length >= 7) s += '-' + d.slice(7, 9); if (d.length >= 9) s += '-' + d.slice(9, 11); inp.value = s;
+  });
+}
+
+async function boot() {
+  try { render(await api('/api/me')); }
+  catch (e) { if (e.status === 401) renderLogin(new URLSearchParams(location.search).has('code') ? 'code' : 'login'); else app.innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+}
+
+// ---------- Вход ----------
+function renderLogin(mode) {
+  const code = mode === 'code';
+  app.innerHTML = `
+    <div class="title" style="text-align:center">Личный кабинет гостя</div>
+    <p class="muted small" style="text-align:center;margin:0 0 18px">Номер карты, скидка, история визитов</p>
+    <div class="tabs"><span class="chip ${code ? '' : 'on'}" data-m="login">Вход</span><span class="chip ${code ? 'on' : ''}" data-m="code">Первый вход / забыл пароль</span></div>
+    <form class="card" id="lf" novalidate>
+      <div class="field"><label class="f">Номер телефона</label><input name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+7 (___) ___-__-__"></div>
+      ${code ? `
+      <div class="field"><label class="f">Код от администратора</label><input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="6 цифр"></div>
+      <div class="field"><label class="f">Придумайте пароль</label><input name="password" type="password" autocomplete="new-password" placeholder="не короче 6 символов"></div>
+      <p class="small muted" style="margin-top:-4px">Код выдаёт администратор клуба на ресепшене — назовите ему свой номер карты или телефон.</p>`
+      : `<div class="field"><label class="f">Пароль</label><input name="password" type="password" autocomplete="current-password"></div>`}
+      <button class="btn gold submit">${code ? 'Войти и сохранить пароль' : 'Войти'}</button>
+      <div class="err" id="err"></div>
+    </form>
+    <p class="small muted" style="text-align:center;margin-top:18px">Ещё не зарегистрированы? <a href="/r">Получите скидку за регистрацию</a></p>`;
+  $$('.tabs .chip').forEach(c => c.onclick = () => renderLogin(c.dataset.m));
+  const f = $('#lf'); phoneMask(f.phone);
+  f.onsubmit = async e => {
+    e.preventDefault(); $('#err').textContent = '';
+    if (f.phone.value.replace(/\D/g, '').length !== 11) return $('#err').textContent = 'Проверьте номер телефона';
+    const btn = $('button', f); btn.disabled = true;
+    try {
+      await api(code ? '/api/me/activate' : '/api/me/login', { method: 'POST',
+        body: { phone: f.phone.value, password: f.password.value, ...(code ? { code: f.code.value } : {}) } });
+      history.replaceState(null, '', '/lk'); boot();
+    } catch (ex) { $('#err').textContent = ex.message; btn.disabled = false; }
+  };
+}
+
+// ---------- Кабинет ----------
+function render(m) {
+  const tiers = m.club.tiers;
+  const nt = m.next_tier;
+  const prevVisits = m.tier_name ? (tiers.find(t => t.name === m.tier_name)?.visits || 0) : 0;
+  const nextVisits = nt ? m.visit_count + nt.left : 0;
+  const pct = nt ? Math.round(100 * (m.visit_count - prevVisits) / Math.max(1, nextVisits - prevVisits)) : 100;
+  const times = (m.preferred_time || '').split(',').filter(Boolean);
+
+  app.innerHTML = `
+    <div class="title" style="margin-top:0">Здравствуйте, ${esc(m.first_name)}!</div>
+    <p class="muted small" style="margin:0 0 16px">Назовите номер карты администратору — скидка применится автоматически.</p>
+
+    <div class="clubcard">
+      <div class="top"><span class="brandm">АБРАМОВ</span>${m.tier_name ? `<span class="tier">${esc(m.tier_name)}</span>` : m.is_regular ? '<span class="tier">Постоянный гость</span>' : '<span class="tier">Гость клуба</span>'}</div>
+      <div class="no">${esc(m.card)}</div>
+      <div class="who"><span>${esc(m.first_name)} ${esc(m.last_name)}</span><span style="text-align:right"><span class="small">скидка</span><br><span class="pct">${m.discount_percent}%</span></span></div>
+    </div>
+
+    <div class="stats">
+      <div class="card"><div class="v">${m.visit_count}</div><div class="l">${plural(m.visit_count, 'визит', 'визита', 'визитов')}</div></div>
+      <div class="card"><div class="v">${m.discount_percent}%</div><div class="l">скидка сейчас</div></div>
+      <div class="card"><div class="v" style="font-size:20px;line-height:1.7">${m.last_visit ? fmtDate(m.last_visit) : '—'}</div><div class="l">последний визит</div></div>
+    </div>
+
+    <div class="card">
+      ${m.discount_reason ? `<div>Ваша скидка <b style="color:var(--gold)">${m.discount_percent}%</b> — ${esc(m.discount_reason)}</div>` : '<div>Скидка начнёт действовать с ближайшими визитами.</div>'}
+      ${m.discount_reason === 'за регистрацию' && m.club.reg_discount_mode === 'first' ? '<div class="small muted">Скидка за регистрацию действует на первый визит.</div>' : ''}
+      ${nt ? `<div class="progress"><i style="width:${Math.max(4, pct)}%"></i></div>
+        <div class="small">До карты <b style="color:var(--gold)">«${esc(nt.name)}» · ${nt.percent}%</b> — ещё ${nt.left} ${plural(nt.left, 'визит', 'визита', 'визитов')}</div>`
+        : tiers.length ? '<div class="small" style="color:var(--gold);margin-top:6px">У вас максимальный уровень карты. Спасибо, что вы с нами!</div>' : ''}
+    </div>
+
+    ${tiers.length ? `<details class="sect card" open><summary><h3>Программа лояльности</h3></summary><div class="inner tierlist">
+      ${tiers.map(t => `<div class="t ${m.tier_name === t.name ? 'cur' : m.visit_count >= t.visits ? 'done' : ''}">
+        <span class="p">${t.percent}%</span><span style="flex:1"><b>${esc(t.name)}</b><div class="small muted">с ${t.visits}-го визита</div></span>
+        ${m.tier_name === t.name ? '<span class="badge b-reg">ваша карта</span>' : m.visit_count >= t.visits ? '<span class="small muted">пройдено</span>' : ''}</div>`).join('')}
+      <p class="small muted" style="margin:10px 0 0">Скидки не суммируются — действует наибольшая.</p>
+    </div></details>` : ''}
+
+    <details class="sect card"><summary><h3>История визитов</h3><span class="small muted" style="margin-left:auto;margin-right:10px">${m.visits.length}</span></summary><div class="inner">
+      ${m.visits.length ? `<table class="hist"><thead><tr><th>Дата</th><th>Гостей</th><th>Скидка</th></tr></thead><tbody>
+        ${m.visits.map(v => `<tr><td>${fmtDate(v.visit_date)}</td><td>${v.company_size}</td><td>${v.discount_percent}%</td></tr>`).join('')}</tbody></table>`
+        : '<p class="muted small" style="margin:0">Визитов пока не было — ждём вас за столом!</p>'}
+    </div></details>
+
+    <details class="sect card"><summary><h3>Мои данные</h3></summary><form class="inner" id="pf" novalidate>
+      <div class="row">
+        <div class="field"><label class="f">Фамилия</label><input name="last_name" value="${esc(m.last_name)}" autocomplete="family-name"></div>
+        <div class="field"><label class="f">Имя</label><input name="first_name" value="${esc(m.first_name)}" autocomplete="given-name"></div>
+      </div>
+      <div class="field"><label class="f">Телефон</label><input value="${esc(fmtPhone(m.phone))}" disabled><div class="small muted" style="margin-top:4px">Сменить номер можно у администратора клуба.</div></div>
+      <div class="field"><label class="f">Дата рождения</label><input name="birth_date" type="date" value="${esc(m.birth_date || '')}"></div>
+      <div class="field"><label class="f">Когда удобнее приходить</label><div class="chips" id="times">
+        ${m.club.time_options.map(t => `<span class="chip ${times.includes(t) ? 'on' : ''}" data-v="${t}">${t}</span>`).join('')}</div></div>
+      <div class="field"><label class="f">Обычно играете</label><div class="seg" id="play">
+        <button type="button" data-v="solo" class="${m.play_mode === 'solo' ? 'on' : ''}">Один</button><button type="button" data-v="company" class="${m.play_mode === 'company' ? 'on' : ''}">С компанией</button></div></div>
+      <label class="check"><input type="checkbox" name="ads" ${m.ads_consent ? 'checked' : ''}><span>Получать сообщения об акциях и турнирах клуба</span></label>
+      <button class="btn gold submit">Сохранить</button>
+    </form></details>
+
+    <details class="sect card"><summary><h3>Безопасность</h3></summary><div class="inner">
+      <form id="pwf" novalidate>
+        <div class="field"><label class="f">Текущий пароль</label><input name="old_password" type="password" autocomplete="current-password"></div>
+        <div class="field"><label class="f">Новый пароль</label><input name="new_password" type="password" autocomplete="new-password" placeholder="не короче 6 символов"></div>
+        <button class="btn submit">Сменить пароль</button>
+      </form>
+      <div class="section-t" style="margin-top:26px">Персональные данные</div>
+      <p class="small muted" style="margin-top:0">Согласие на обработку данных дано ${fmtDate(m.consent_at)}. Вы можете отозвать его — тогда ваша карта, скидка и история визитов будут удалены безвозвратно.${m.club.contact ? ' Вопросы: ' + esc(m.club.contact) + '.' : ''}</p>
+      <button class="btn danger" id="del" style="width:100%">Отозвать согласие и удалить мои данные</button>
+    </div></details>
+
+    <div class="foot"><span class="muted">Гость с ${fmtDate(m.created_at)}</span><button class="linkbtn" id="out">Выйти</button></div>`;
+
+  $$('#times .chip').forEach(c => c.onclick = () => c.classList.toggle('on'));
+  $$('#play button').forEach(b => b.onclick = () => {
+    const on = !b.classList.contains('on'); $$('#play button').forEach(x => x.classList.remove('on')); if (on) b.classList.add('on');
+  });
+  $('#pf').onsubmit = async e => {
+    e.preventDefault(); const f = e.target;
+    try {
+      await api('/api/me', { method: 'PUT', body: {
+        last_name: f.last_name.value, first_name: f.first_name.value, birth_date: f.birth_date.value || null,
+        preferred_time: $$('#times .chip.on').map(c => c.dataset.v), play_mode: $('#play button.on')?.dataset.v || '',
+        ads_consent: f.ads.checked } });
+      toast('Сохранено'); boot();
+    } catch (ex) { toast(ex.message, true); }
+  };
+  $('#pwf').onsubmit = async e => {
+    e.preventDefault(); const f = e.target;
+    try { await api('/api/me/password', { method: 'POST', body: { old_password: f.old_password.value, new_password: f.new_password.value } }); f.reset(); toast('Пароль изменён'); }
+    catch (ex) { toast(ex.message, true); }
+  };
+  $('#del').onclick = async () => {
+    const pw = prompt('Это удалит вашу карту и всю историю визитов без возможности восстановления.\nДля подтверждения введите пароль от личного кабинета:');
+    if (!pw) return;
+    try {
+      await api('/api/me/delete', { method: 'POST', body: { password: pw } });
+      app.innerHTML = '<div class="card" style="text-align:center"><div class="title" style="margin-top:0">Данные удалены</div><p class="muted">Согласие отозвано, ваши данные удалены из базы клуба. Будем рады видеть вас снова!</p></div>';
+    } catch (ex) { toast(ex.message, true); }
+  };
+  $('#out').onclick = async () => { await api('/api/me/logout', { method: 'POST' }); renderLogin('login'); };
+}
+
+boot();
+</script>
+</body>
+</html>

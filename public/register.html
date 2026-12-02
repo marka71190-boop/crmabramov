@@ -48,6 +48,8 @@
       <div class="chips" id="times"></div></div>
     <div class="field"><label class="f">Обычно играете</label>
       <div class="seg" id="play"><button type="button" data-v="solo">Один</button><button type="button" data-v="company">С компанией</button></div></div>
+    <div class="field"><label class="f">Пароль для личного кабинета <span style="text-transform:none">— по желанию</span></label><input name="lk_password" type="password" autocomplete="new-password" placeholder="не короче 6 символов">
+      <div class="muted small" style="margin-top:5px">В кабинете — ваша карта, скидка и история визитов. Вход по телефону и паролю.</div></div>
     <input name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true">
 
     <label class="check"><input type="checkbox" id="consent"><span>Я даю согласие на обработку моих персональных данных на условиях, указанных ниже *</span></label>
@@ -100,12 +102,13 @@ $('#f').onsubmit = async e => {
   const f = e.target, err = $('#err'); err.textContent = '';
   if (!f.last_name.value.trim() || !f.first_name.value.trim()) return err.textContent = 'Укажите фамилию и имя';
   if (ph.value.replace(/\D/g, '').length !== 11) return err.textContent = 'Проверьте номер телефона';
+  if (f.lk_password.value && f.lk_password.value.length < 6) return err.textContent = 'Пароль для личного кабинета — от 6 символов';
   if (!$('#consent').checked) return err.textContent = 'Для регистрации нужно согласие на обработку данных';
   const body = {
     last_name: f.last_name.value, first_name: f.first_name.value, phone: ph.value, birth_date: f.birth_date.value || null,
     preferred_time: [...document.querySelectorAll('#times .chip.on')].map(c => c.dataset.v),
     play_mode: document.querySelector('#play button.on')?.dataset.v || '',
-    consent: true, ads_consent: $('#ads').checked, website: f.website.value, src,
+    consent: true, ads_consent: $('#ads').checked, lk_password: f.lk_password.value || undefined, website: f.website.value, src,
   };
   $('#btn').disabled = true;
   try {
@@ -115,13 +118,15 @@ $('#f').onsubmit = async e => {
     f.outerHTML = d.existing
       ? `<div class="card done"><div class="offer" style="margin-top:0">${esc(d.first_name)}, вы уже наш гость!</div>
          <div class="muted small" style="margin-top:14px">Ваш номер карты</div><div class="big">${esc(d.card)}</div>
-         <p class="muted">Назовите этот номер администратору — скидка по вашей карте будет применена.</p></div>`
+         <p class="muted">Назовите этот номер администратору — скидка по вашей карте будет применена.</p>
+         <p class="small muted">${d.has_cabinet ? 'Ваша карта и история визитов — в <a href="/lk">личном кабинете</a>.' : 'Хотите видеть скидку и историю визитов? Попросите у администратора код для входа в <a href="/lk?code">личный кабинет</a>.'}</p></div>`
       : `<div class="card done"><div class="offer" style="margin-top:0">Спасибо, ${esc(d.first_name)}!</div>
          <div class="muted small" style="margin-top:14px">Ваш постоянный номер карты</div>
          <div class="big">${esc(d.card)}</div>
          <p style="font-size:15px">Скидка <b style="color:var(--gold)">${d.discount}%</b>${d.mode === 'first' ? ' на этот визит' : ''}</p>
          <p class="muted">Назовите номер карты администратору. Сохраните скриншот этого экрана, чтобы не забыть номер.</p>
-         <p class="small muted">Чем чаще вы у нас играете, тем выше скидка по карте постоянного гостя.</p></div>`;
+         <p class="small muted">Чем чаще вы у нас играете, тем выше скидка по карте постоянного гостя.</p>
+         ${d.cabinet ? '<a class="btn gold" style="display:inline-block;text-decoration:none;margin-top:6px" href="/lk">Открыть личный кабинет</a>' : '<p class="small muted">Личный кабинет: попросите у администратора код входа и откройте <a href="/lk?code">/lk</a>.</p>'}</div>`;
   } catch (ex) { err.textContent = ex.message; $('#btn').disabled = false; }
 };
 </script>

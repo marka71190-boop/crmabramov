@@ -162,3 +162,7 @@ table.sheet{border-collapse:separate;border-spacing:0;width:max-content;min-widt
 .sheet td.editing{padding:0;outline:2px solid var(--gold);outline-offset:-2px}
 .sheet td.editing input,.sheet td.editing select{border:0;border-radius:0;padding:6px 10px;background:#0c0c0e;box-shadow:none;min-width:100%}
 .sheet tfoot td{position:sticky;bottom:0;background:#16161a;color:var(--gold);font-weight:600;border-top:1px solid var(--line2)}
+
+/* Личный кабинет гостя — блок в карточке */
+.lk-box{display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap;background:var(--panel2);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px}
+.lk-code{font-family:var(--serif);font-size:34px;letter-spacing:.12em;color:var(--gold);margin:8px 0 2px;font-variant-numeric:tabular-nums}

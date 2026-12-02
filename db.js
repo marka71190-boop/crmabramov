@@ -170,7 +170,10 @@ CREATE TABLE IF NOT EXISTS audit (
 async function migrate(db) {
   for (const stmt of schema(db.dialect).split(';').map(s => s.trim()).filter(Boolean)) await db.exec(stmt);
   // Старые SQLite-базы: добавить недостающие столбцы
-  for (const [col, def] of [['ads_consent', 'INTEGER NOT NULL DEFAULT 0'], ['card_no', 'INTEGER']]) {
+  for (const [col, def] of [['ads_consent', 'INTEGER NOT NULL DEFAULT 0'], ['card_no', 'INTEGER'],
+    // Личный кабинет гостя
+    ['lk_password_hash', 'TEXT'], ['lk_code_hash', 'TEXT'], ['lk_code_expires', 'TEXT'],
+    ['lk_code_tries', 'INTEGER NOT NULL DEFAULT 0'], ['lk_last_login', 'TEXT']]) {
     try { await db.exec(`ALTER TABLE clients ADD COLUMN ${col} ${def}`); } catch { /* уже есть */ }
   }
   await db.run('UPDATE clients SET card_no = id WHERE card_no IS NULL');

@@ -295,6 +295,15 @@ async function openClient(id) {
         <div class="field" style="flex:1;min-width:140px"><label class="f">Заметка к визиту</label><input name="note" placeholder="стол №3, 2 часа"></div>
         <button class="btn gold">Отметить визит</button>
       </form>
+      <div class="section-t">Личный кабинет гостя</div>
+      <div class="lk-box">
+        <div style="flex:1">${c.has_cabinet
+          ? `<b style="color:var(--green)">Подключён</b><div class="small muted">${c.lk_last_login ? 'последний вход: ' + fmtDate(c.lk_last_login) + ' ' + c.lk_last_login.slice(11, 16) : 'гость ещё не входил'}</div>`
+          : `<b>Не подключён</b><div class="small muted">Выдайте код — гость откроет <b>/lk</b>, введёт телефон и код и придумает пароль</div>`}
+          <div id="lkcode"></div></div>
+        <button class="btn sm" id="lkgen">${c.has_cabinet ? 'Код для сброса пароля' : 'Выдать код входа'}</button>
+        ${c.has_cabinet ? '<button class="btn sm danger" id="lkoff">Закрыть доступ</button>' : ''}
+      </div>
       <div class="section-t">Анкета</div>
       <form id="cf">${clientFields(c)}</form>
       <div class="section-t">Проработка клиента</div>
@@ -314,6 +323,17 @@ async function openClient(id) {
     try { await api('/api/clients/' + id, { method: 'PUT', body: readFields($('#cf')) }); toast('Сохранено'); refresh(); openClient(id); }
     catch (e) { toast(e.message, true); }
   };
+  $('#lkgen').onclick = async () => {
+    try {
+      const r = await api(`/api/clients/${id}/cabinet-code`, { method: 'POST' });
+      $('#lkcode').innerHTML = `<div class="lk-code">${r.code.slice(0, 3)} ${r.code.slice(3)}</div>
+        <div class="small muted">Действует до ${fmtDate(r.expires)} ${r.expires.slice(11, 16)}. Адрес кабинета: <b>${esc(r.url)}</b><br>Продиктуйте код гостю — после входа он придумает свой пароль.</div>`;
+    } catch (e) { toast(e.message, true); }
+  };
+  $('#lkoff') && ($('#lkoff').onclick = async () => {
+    if (!confirm('Закрыть гостю доступ в личный кабинет? Пароль будет сброшен, войти можно будет только с новым кодом.')) return;
+    try { await api(`/api/clients/${id}/cabinet`, { method: 'DELETE' }); toast('Доступ закрыт'); openClient(id); } catch (e) { toast(e.message, true); }
+  });
   $('#vf').onsubmit = async e => {
     e.preventDefault();
     const fd = Object.fromEntries(new FormData(e.target));
