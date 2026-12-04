@@ -185,6 +185,16 @@ const SESSION_SECRET = await sessionSecret();
 const app = express();
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
+// Старый технический адрес Timeweb (*.twc1.net) → основной домен. Старые QR-коды и ссылки
+// ведут на ту же страницу нового адреса: /r?src=bar → https://bk-abramov.ru/r?src=bar
+const MAIN_URL = (process.env.MAIN_URL || 'https://bk-abramov.ru').replace(/\/+$/, '');
+const OLD_HOST = /\.twc1\.net$/i;
+app.use((req, res, next) => {
+  if ((req.method === 'GET' || req.method === 'HEAD') && OLD_HOST.test(req.hostname || '')) {
+    return res.redirect(301, MAIN_URL + req.originalUrl);
+  }
+  next();
+});
 app.use(express.json({ limit: '200kb' }));
 // Две независимые сессии: сотрудники (CRM) и гости (личный кабинет, публичные формы)
 const staffSession = cookieSession({
